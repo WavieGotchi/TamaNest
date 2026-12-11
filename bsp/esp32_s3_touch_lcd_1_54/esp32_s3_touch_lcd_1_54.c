@@ -249,6 +249,55 @@ static esp_err_t vp_draw(esp_lcd_panel_t *p, int x0, int y0, int x1, int y1, con
     xSemaphoreGive(s_draw_mtx);
     return ESP_OK;
 }
+/* Frame14/Sprite16: a synchronous gameplay transaction. The existing
+ * shadow is the staging buffer, not a new framebuffer. Drain the original
+ * DMA queue before borrowing it; leave normal LVGL callbacks unchanged. */
+static void r02_dma_drain(void)
+{
+    xSemaphoreTake(s_free, portMAX_DELAY);
+    xSemaphoreTake(s_free, portMAX_DELAY);
+    while (__atomic_load_n(&s_pending, __ATOMIC_SEQ_CST) != 0) vTaskDelay(1);
+    xSemaphoreGive(s_free);
+    xSemaphoreGive(s_free);
+}
+void bsp_r02_frame_begin(void)
+{
+    xSemaphoreTake(s_draw_mtx, portMAX_DELAY);
+    r02_dma_drain();
+}
+void bsp_r02_frame_stage(int x0,int y0,int x1,int y1,const uint16_t *src)
+{
+    const int w = x1-x0;
+    for (int y=y0;y<y1;y++) memcpy(s_shadow+y*VW+x0,src+(y-y0)*w,(size_t)w*2);
+}
+bool bsp_r02_frame_end(int x0,int y0,int x1,int y1,bool native_pixels)
+{
+    const int dx0=x0/2, dx1=(x1+1)/2, dy0=y0/2, dy1=(y1+1)/2, dw=dx1-dx0;
+    if (dw <= 0 || dy1 <= dy0) { xSemaphoreGive(s_draw_mtx); return true; }
+    const int strip_rows = ((PW*STRIP_ROWS)/dw)&~1;
+    native_pixels = native_pixels && !((x0|x1|y0|y1)&1);
+    bool ok=true; int k=0;
+    for (int dy=dy0;dy<dy1;dy+=strip_rows) {
+        const int n=dy1-dy<strip_rows?dy1-dy:strip_rows;
+        xSemaphoreTake(s_free,portMAX_DELAY);
+        uint16_t *o=s_buf[k]; k^=1;
+        for (int r=0;r<n;r++) {
+            const uint16_t *a=s_shadow+(dy+r)*2*VW+dx0*2,*b=a+VW;
+            uint16_t *q=o+r*dw;
+            if (native_pixels) { for (int i=0;i<dw;i++) q[i]=a[i*2]; }
+            else for (int i=0;i<dw;i++,a+=2,b+=2) {
+                const uint16_t v=a[0]; q[i]=(v==a[1]&&v==b[0]&&v==b[1])?v:avg4(v,a[1],b[0],b[1]);
+            }
+        }
+        __atomic_add_fetch(&s_pending,1,__ATOMIC_SEQ_CST);
+        if (esp_lcd_panel_draw_bitmap(s_real,dx0,dy,dx1,dy+n,o)!=ESP_OK) {
+            __atomic_sub_fetch(&s_pending,1,__ATOMIC_SEQ_CST); xSemaphoreGive(s_free); ok=false; break;
+        }
+    }
+    r02_dma_drain();
+    xSemaphoreGive(s_draw_mtx);
+    return ok;
+}
 static esp_err_t vp_reset(esp_lcd_panel_t *p) { (void)p; return ESP_OK; }
 static esp_err_t vp_init(esp_lcd_panel_t *p) { (void)p; return ESP_OK; }
 static esp_err_t vp_del(esp_lcd_panel_t *p) { (void)p; return ESP_OK; }

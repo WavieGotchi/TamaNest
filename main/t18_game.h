@@ -36,6 +36,7 @@ void t18g_set_cpu_k(int k);
  * 1 BALANCED: the same at up to 30 a second; 2 SMOOTH: finished pictures when the game waits for its next frame (other
  * drawing after 120 ms without one) */
 void t18g_set_draw_mode(int mode);
+void t18g_set_native_rate(unsigned hz);
 
 /* the pet's data (the game's Param block; Paramix Studio's offsets: +0x05 hunger 0..6, +0x11 mood 0..30 (100 as an
  * adult), +0x20 Tamapoints (16 bit), +0x52 stage (0 egg .. 4 adult), +0x16 flags (bit 0 sick, bit 7 toothache,

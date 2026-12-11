@@ -172,7 +172,18 @@ static void raw_find(void)
 static int s_draw_mode = 2;
 static uint32_t s_fill_seen;                       /* t18_hle_done at the last picture taken */
 static uint64_t s_pic_cyc;                         /* when the last picture was taken (master ticks) */
-void t18g_set_draw_mode(int mode) { extern uint32_t t18_pres_hz; s_draw_mode = mode; t18_pres_hz = mode == 0 ? 60u : 30u; }
+static uint16_t *s_probe;
+static uint32_t s_probe_src, s_probe_len;
+static uint64_t s_probe_due;
+static bool s_probe_valid;
+static unsigned s_native_rate = 40;
+static void frame_probe_reset(void) { s_probe_valid = false; s_probe_due = 0; }
+void t18g_set_native_rate(unsigned hz)
+{
+    if (hz != 40 && hz != 50 && hz != 60) hz = 40;
+    if (s_native_rate != hz) { s_native_rate = hz; frame_probe_reset(); }
+}
+void t18g_set_draw_mode(int mode) { extern uint32_t t18_pres_hz; if (s_draw_mode != mode) frame_probe_reset(); s_draw_mode = mode; t18_pres_hz = mode == 0 || (mode == 2 && s_probe) ? 60u : 30u; }
 static uint32_t s_lcd_src, s_lcd_len;               /* the LCD controller's picture (latest refresh) */
 static void capture(uint32_t src, uint32_t len);
 static void present(void *u, uint32_t src, uint32_t len)
@@ -184,7 +195,9 @@ static void present(void *u, uint32_t src, uint32_t len)
      * taken in t18g_run_us when the game waits for its next frame (all drawing done: no half-drawn sprites or label
      * boxes); here only when the game has not waited for 120 ms (a scene that never waits), with the BALANCED rule. */
     int t18_hle_busy(void);
+    if (s_lcd_src != src || s_lcd_len != len) frame_probe_reset();
     s_lcd_src = src; s_lcd_len = len;
+    if (s_probe && s_draw_mode >= 2) return;
     /* (2026-12-03, owner: the real On never shows half-drawn pictures) no picture in the middle of a full-screen redraw in
      * any mode; AUTHENTIC = every refresh otherwise, up to 60 a second like the real panel */
     if (t18_hle_busy()) return;                              /* mid-redraw */
@@ -219,6 +232,43 @@ static void capture(uint32_t src, uint32_t len)
 }
 /* (2026-12-03, menus scrolled with visible delays: redraws back to back, every refresh fell in the middle of one and was
  * skipped) a full redraw just finished: AUTHENTIC / BALANCED take it now (at most 60 / 30 a second) */
+/* Frame14 + NativeTiming24-26: compare a candidate after 6 ms of guest
+ * stability. The settling interval overlaps, not adds to, the selected ceiling.
+ * No publication during an unfinished native fill. */
+static void frame_probe(void)
+{
+    int t18_hle_busy(void);
+    if (!T || !s_probe || !s_pic || !s_lcd_src || s_draw_mode < 2) return;
+    if (t18_hle_busy()) { frame_probe_reset(); return; }
+    const uint64_t now = tg18_cycles(T);
+    const uint64_t period = (uint64_t)T18G_HZ / s_native_rate;
+    const uint64_t settle = (uint64_t)T18G_HZ * 6u / 1000u;
+    const uint64_t age = now - s_pic_cyc;
+    if (age < period - settle || now < s_probe_due) return;
+    const uint32_t off = s_lcd_src - 0xF8000000u;
+    const uint32_t max = T18G_W * T18G_H * 2u;
+    const uint32_t len = s_lcd_len < max ? s_lcd_len : max;
+    if (!len || (len & 1u) || off >= T18_SRAM_SIZE || len > T18_SRAM_SIZE - off) {
+        frame_probe_reset(); return;
+    }
+    const uint8_t *g = t18_sram + off;
+    if (!s_probe_valid && !t18_raw_n && len == max && memcmp(s_pic, g, len) == 0) {
+        if (age < period) { s_probe_due = s_pic_cyc + period; return; }
+        s_pic_cyc = now; s_pic_new = true; return; /* retains wake counter */
+    }
+    if (s_probe_valid && s_probe_src == s_lcd_src && s_probe_len == len && memcmp(s_probe, g, len) == 0) {
+        if (age < period) { s_probe_due = s_pic_cyc + period; return; }
+        /* Room17 ownership swap: safe only for full raw-label-free images. */
+        if (!t18_raw_n && len == max) {
+            uint16_t *p = s_pic; s_pic = s_probe; s_probe = p;
+            s_pic_cyc = now; s_pic_new = true;
+        } else capture(s_lcd_src, s_lcd_len);
+        frame_probe_reset(); return;
+    }
+    memcpy(s_probe, g, len);
+    s_probe_src = s_lcd_src; s_probe_len = len; s_probe_valid = true;
+    s_probe_due = now + settle;
+}
 static void fill_done_cb(void)
 {
     if (!T || !s_pic || !s_lcd_src || s_draw_mode >= 2) return;
@@ -284,6 +334,9 @@ bool t18g_open(const uint8_t *const blk[128], void *state_mem)
     s_state_own = state_mem == NULL;
     T = state_mem ? state_mem : heap_caps_calloc(1, tg18_struct_size(), MALLOC_CAP_SPIRAM);
     if (!t18_sram || !s_pic || !T) { ESP_LOGE(TAG, "T18: out of memory"); t18g_close(); return false; }
+    s_probe = heap_caps_malloc(T18G_W * T18G_H * sizeof(uint16_t), MALLOC_CAP_SPIRAM);
+    frame_probe_reset();
+    ESP_LOGI(TAG, "[R02] Frame14 stable probe %s", s_probe ? "ON" : "fallback (PSRAM)");
     tg18_init(T, blk[0] ? blk[0] : (const uint8_t *)"", 0x800000);   /* its address searches read through t18_fblk */
     s_param = find_param(blk);
     find_away(blk);
@@ -308,10 +361,11 @@ void t18g_close(void)
     for (int b = 0; b < 128; b++) { free(s_cow[b]); s_cow[b] = NULL; s_orig[b] = NULL; t18_fblk[b] = NULL; }
     free(t18_sram); t18_sram = NULL;
     free(s_pic); s_pic = NULL;
+    free(s_probe); s_probe = NULL; frame_probe_reset();
     free(s_snap); s_snap = NULL; s_snap_len = 0;
 }
 
-void t18g_reset(void) { if (T) { tg18_reset(T); extern uint32_t t18_hle_pc; t18_hle_pc = 1u; s_hle_look = 0; t18_raw_pc = 1u; t18_raw_n = 0; s_raw_look = 0; } }
+void t18g_reset(void) { if (T) { frame_probe_reset(); s_lcd_src = 0; s_pic_cyc = 0; s_pic_new = false; tg18_reset(T); extern uint32_t t18_hle_pc; t18_hle_pc = 1u; s_hle_look = 0; t18_raw_pc = 1u; t18_raw_n = 0; s_raw_look = 0; } }
 
 void t18g_run_us(uint32_t us, int mask)
 {
@@ -322,10 +376,11 @@ void t18g_run_us(uint32_t us, int mask)
     if (t18_hle_pc == 1u && tg18_cycles(T) >= s_hle_look) { s_hle_look = tg18_cycles(T) + T18G_HZ / 2; if (t18_hle_find()) ESP_LOGI(TAG, "T18: native picture fill at 0x%08lx", (unsigned long)t18_hle_pc); }
     if (t18_raw_pc == 1u && tg18_cycles(T) >= s_raw_look) { s_raw_look = tg18_cycles(T) + T18G_HZ; raw_find(); }
     tg18_set_buttons(T, mask);
-    uint64_t i0 = tg18_cpu(T)->idle_cycles;
+    uint64_t i0 = s_draw_mode >= 2 && !s_probe ? tg18_cpu(T)->idle_cycles : 0;
     tg18_run_us(T, us);
     /* SMOOTH: the picture when the game waits (>= 25% of this step idle), at most ~30 per second */
-    if (s_draw_mode >= 2 && s_lcd_src && s_pic && (tg18_cpu(T)->idle_cycles - i0) * 4 > (uint64_t)us * (T18G_HZ / 1000000u)
+    if (s_probe && s_draw_mode >= 2) frame_probe();
+    else if (s_draw_mode >= 2 && s_lcd_src && s_pic && (tg18_cpu(T)->idle_cycles - i0) * 4 > (uint64_t)us * (T18G_HZ / 1000000u)
         && tg18_cycles(T) - s_pic_cyc >= (uint64_t)T18G_HZ / 31) capture(s_lcd_src, s_lcd_len);
 }
 /* the toy's Bluetooth (t18_ble.c): the core's radio module side (T18_LINK in components/t18_core) */
@@ -435,7 +490,7 @@ bool t18g_load(const char *path)
     if (!ok) {                                         /* half applied: back to a clean power-on */
         const uint8_t *blk[128]; for (int b = 0; b < 128; b++) blk[b] = s_orig[b];
         void *mem = s_state_own ? NULL : T;
-        t18g_open(blk, mem);
+        if (!t18g_open(blk, mem)) ESP_LOGE(TAG, "[R02] T18 reopen after load failure failed");
     }
     s_pic_new = false;
     return ok;

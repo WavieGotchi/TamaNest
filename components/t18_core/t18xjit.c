@@ -24,7 +24,7 @@
 #include "freertos/task.h"
 #include "sdkconfig.h"
 #include "esp_log.h"
-#if CONFIG_ESP_SYSTEM_MEMPROT
+#if CONFIG_ESP_SYSTEM_MEMPROT || CONFIG_ESP_SYSTEM_MEMPROT_FEATURE
 #include "esp_memprot.h"
 #include "esp_private/esp_memprot_internal.h"
 #endif
@@ -113,10 +113,14 @@ uint32_t t18_xj_bb[10];
 static uint32_t *xj_wset; uint32_t t18_xj_wsn, t18_xj_wsb;   /* (2026-12-03) distinct blocks ever translated + their bytes (working set study) */
 static void xj_wsadd(uint32_t key, uint32_t bytes)
 {
+#ifdef T18_PROF_CC
     if (!xj_wset) xj_wset = heap_caps_calloc(65536, 4, MALLOC_CAP_SPIRAM);
     if (!xj_wset) return;
     uint32_t h = (key * 2654435761u) >> 16;
     for (int i = 0; i < 65536; i++, h = (h + 1u) & 65535u) { if (xj_wset[h] == key) return; if (!xj_wset[h]) { xj_wset[h] = key; t18_xj_wsn++; t18_xj_wsb += bytes; return; } }
+#else
+    (void)key; (void)bytes;
+#endif
 }
    /* (2026-12-03 size study) bytes: 0 load/store inline, 1 their out-of-line parts, 2 early exits, 3 RAM check + copy; 4 Thumb instrs, 5 ARM instrs, 6 loads/stores, 7 early exits, 8 Thumb bytes, 9 ARM bytes */
 uint32_t t18_xj_lfrom[8], t18_xj_lfpc[8];
@@ -132,19 +136,39 @@ static uint8_t *xj_given; static uint32_t xj_given_n; static int xj_ext, xj_give
  * opened while the translator has its code memory (a Meets/On game) and closed again when it gives it back. Needs
  * CONFIG_ESP_SYSTEM_MEMPROT_PMS_LOCK off (else the rules are fixed at start-up). */
 int t18_ram_code_open;
+#if CONFIG_ESP_SYSTEM_MEMPROT || CONFIG_ESP_SYSTEM_MEMPROT_FEATURE
+static uint32_t xj_prev_permissions;
+#endif
 static void xj_ram_exec(int on)
 {
-#if CONFIG_ESP_SYSTEM_MEMPROT
-    if (t18_ram_code_open == on) return;
-    esp_err_t e = esp_mprot_set_pms_area(MEMPROT_PMS_AREA_IRAM0_3, on ? (MEMPROT_OP_READ | MEMPROT_OP_EXEC) : MEMPROT_OP_NONE, DEFAULT_CPU_NUM);
-    if (e == ESP_OK) t18_ram_code_open = on;
-    ESP_LOGI("t18", "Memory protection: running code from RAM %s%s", on ? "allowed (Meets/On translator)" : "blocked again",
-             e == ESP_OK ? "" : " - FAILED");
+#if CONFIG_ESP_SYSTEM_MEMPROT || CONFIG_ESP_SYSTEM_MEMPROT_FEATURE
+    uint32_t actual = 0;
+    if (!on && !t18_ram_code_open) return;
+    if (on && t18_ram_code_open) return;
+    if (esp_mprot_get_pms_area(MEMPROT_PMS_AREA_IRAM0_3, &actual, DEFAULT_CPU_NUM) != ESP_OK) return;
+    if (on) xj_prev_permissions = actual;
+    const uint32_t wanted = on ? (MEMPROT_OP_READ | MEMPROT_OP_EXEC) : xj_prev_permissions;
+    esp_err_t err = esp_mprot_set_pms_area(MEMPROT_PMS_AREA_IRAM0_3, wanted, DEFAULT_CPU_NUM);
+    /* A locked PMS register can silently ignore a write. Read it back. */
+    if (err == ESP_OK) err = esp_mprot_get_pms_area(MEMPROT_PMS_AREA_IRAM0_3, &actual, DEFAULT_CPU_NUM);
+    if (err == ESP_OK && actual == wanted) t18_ram_code_open = on;
+    ESP_LOGI("t18", "[R02] RAM execution %s: %s (flags=%lu)", on ? "enable" : "restore",
+             err == ESP_OK && actual == wanted ? "OK" : "FAILED", (unsigned long)actual);
 #else
     (void)on;
 #endif
 }
-void t18_xjit_set_cache(void *mem, uint32_t bytes) { xj_given = mem; xj_given_n = bytes & ~3u; xj_given_ext = 0; if (mem) xj_ram_exec(1); }
+void t18_xjit_set_cache(void *mem, uint32_t bytes) { xj_given = mem; xj_given_n = bytes & ~3u; xj_given_ext = 0; if (mem && esp_ptr_in_diram_dram(mem)) xj_ram_exec(1); }
+int t18_xjit_cache_ready(void)
+{
+    if (!xj_given || !xj_given_n || !esp_ptr_in_diram_dram(xj_given) ||
+        !esp_ptr_in_diram_dram(xj_given + xj_given_n - 1)) return 0;
+#if CONFIG_ESP_SYSTEM_MEMPROT || CONFIG_ESP_SYSTEM_MEMPROT_FEATURE
+    return t18_ram_code_open;
+#else
+    return 1;
+#endif
+}
 /* 2026-12-03: more internal RAM pieces for translated code (the owner's session needed ~113 KB, one block holds ~57 KB).
  * Each piece has its own constant pool and shared routines; when one is full the next is used; when all are full, all
  * are emptied. Links between pieces only where a J reaches (128 KB). */
@@ -183,6 +207,9 @@ static void *xj_tp;          /* the translators' work area (PSRAM) */
 static int xj_init(void)
 {
     if (xj_tab) return 1;
+#if CONFIG_ESP_SYSTEM_MEMPROT || CONFIG_ESP_SYSTEM_MEMPROT_FEATURE
+    if (!xj_given_ext && !t18_ram_code_open) { t18_xjit_on = 0; return 0; }
+#endif
     xj_tab = heap_caps_calloc(XJ_HASH, sizeof(xj_ent), MALLOC_CAP_SPIRAM);
     if (!xj_lk) xj_lk = heap_caps_calloc(XJ_MAXLINK, sizeof *xj_lk, MALLOC_CAP_SPIRAM);
     if (!xj_ioset) xj_ioset = heap_caps_calloc(XJ_IOSET, 4, MALLOC_CAP_SPIRAM);
@@ -194,7 +221,7 @@ static int xj_init(void)
     else { XJ_CODE = 28 * 1024; xj_d = heap_caps_aligned_alloc(4, XJ_CODE, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT); }
     if (!xj_tab || !xj_d || !xj_ioset || !xj_ph || !(xj_ext ? ((uintptr_t)xj_d >= 0x3C000000u && (uintptr_t)xj_d < 0x3E000000u) : esp_ptr_in_diram_dram(xj_d))) {
         printf("T18 translator: no room (table %p, code %p, internal free %u, largest %u)\n", (void *)xj_tab, (void *)xj_d,
-               (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)); heap_caps_free(xj_tab); heap_caps_free(xj_d); xj_tab = 0; xj_d = 0; t18_xjit_on = 0; return 0; }
+               (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)); heap_caps_free(xj_tab); if (xj_d != xj_given) heap_caps_free(xj_d); xj_tab = 0; xj_d = 0; xj_ram_exec(0); t18_xjit_on = 0; return 0; }
     xj_i = xj_ext ? (uint8_t *)((uintptr_t)xj_d + 0x06000000u) : esp_ptr_diram_dram_to_iram(xj_d);
     xj_pmin = 0xFFFFFFFFu; xj_pmax = 0;
     xj_nreg = 1; xj_reg[0].d = xj_d; xj_reg[0].n = XJ_CODE; xj_reg[0].pool = XJ_POOL; xj_reg[0].ext = xj_ext; xj_cur = 0;
