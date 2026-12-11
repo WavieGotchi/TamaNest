@@ -25,7 +25,7 @@ Questions, help or ideas? Join the [TamaNest Discord](https://discord.gg/X9EURyr
 
 | Toy | Status |
 |---|---|
-| Tamagotchi Plus Color | Full speed (the arcade games run a bit too fast), custom status bars, EZTOOLS |
+| Tamagotchi Plus Color | Full speed, custom status bars, EZTOOLS |
 | Hexagontchi (Plus Color edition) | Full speed, custom status bars, EZTOOLS |
 | Tamagotchi iD | Full speed, custom status bars, EZTOOLS |
 | Tamagotchi iD Lovely Melody ver. | Full speed (the rhythm arcade game slows down), custom status bars, EZTOOLS |
@@ -51,13 +51,13 @@ English and Japanese dumps both work. Special editions are recognised automatica
 | Tamagotchi Mini (2017) | |
 | Digimon D-Tector (US v2) (beta) | Walk with the device to count steps (motion sensor). Touch the left half of the screen for the light sensor, the right half for the trigger. The step counter, light sensor and trigger were reworked in 1.6.0 and are still untested |
 | Tamagotchi Connection V3 | |
-| Tamagotchi Friends | Bump: tap the screen in the Bump screen (BFF / Special); visiting a friend's pet is not supported yet |
+| Tamagotchi Friends | Friends link: in the game's connection menu (EXCHANGE, BFF, VISIT, SPECIAL) TamaNest shows a list instead of the radio: meet a new friend or one you have met before. No second toy needed. Quick menu > GAME > BUMP LIMIT lifts the daily limit |
 | Tamagotchi Tama-Go | Figures: put your figure dumps in `dlc/TAMAGO/`, then quick menu > DLC |
 
 Put the ROM files (12 KB to 768 KB `.bin`) in `roms/` like the others; TamaNest recognises these exact dumps and lists
 them under CLASSIC TMGC in the main menu. Their clock follows the device's clock: set it once on the toy's own clock
 screen and it jumps to the right time. Saves work as for the colour toys (no status bars, EZTOOLS or export). Quick menu >
-PALETTE gives the LCD other colours (22 sets, or your own).
+DISPLAY > PALETTE gives the LCD other colours (22 sets, or your own).
 
 > **Untested versions:** a firmware version that has not been tested and optimised yet will run, but it is likely to
 > be slow in busy scenes (TamaNest shows a note the first time). Please open an issue or a request on
@@ -97,7 +97,8 @@ Everything works the same on both boards, with a few differences on the smaller 
 - **Clock:** the board has no clock chip with its own battery, so the clock stops while it is switched off. TamaNest
   remembers the time it was switched off and asks at the next start: CONTINUE FROM that time, SET FROM INTERNET (a few
   seconds) or set it BY HAND.
-- **Colours:** SATURATION goes up to 120 % (default 100 %); the LCD SHADER is on by default, without the pixel grid.
+- **Colours:** SATURATION goes up to 120 % (default 100 %). LCD EFFECT is COLOUR by default (LCD colours, no pixel grid);
+  SHARP shows each game pixel as 2 x 2 screen pixels, cutting a little off the edges.
 - **Power:** hold the middle key (PWR) for 5 seconds: TamaNest saves the game and switches off when you let go.
   Press the middle key to switch on. (On USB power the board stays on.)
 
@@ -177,19 +178,20 @@ top to bottom).
 | **Feels like the real toy** | Runs the toy's own firmware with its own sounds and evolutions; the date and time follow the device's clock; the pet sleeps and wakes like the toy. |
 | **Automatic saves** | When you leave a game and every 5 minutes, plus a daily backup of each game's save (last 7 days). The game's own saves (purchases, items) are kept. |
 | **ROM folders** | Put ROMs loose in `roms/` or in folders of your own (one level). TamaNest offers once to sort known ROMs into one folder per toy (SETTINGS > ROM FOLDERS: AUTO / OFF). If a ROM file changes, TamaNest notices, reads it again and asks before loading a save made with the old file (SAVE CHECK). |
-| **Shell colours** | Quick menu > EXTRAS > SHELL, for each game: AUTO (the toy's own colour), OFF, 17 built-in colours or your own (see below). At the normal size the colour changes live around the game. |
+| **Shell colours** | Quick menu > BORDER > SHELL, for each game: AUTO (the toy's own colour), OFF, 17 built-in colours or your own (see below). At the normal size the colour changes live around the game. |
 | **Classic toys** | The original Tamagotchi (P1, P2, Angel, Morino, Umino, Genjintchi, Mothra, Tamaotch, Yasashii), Tamagotchi Mini (2017), Connection V3, Friends and Tama-Go, and Digimon V1-V4 and the D-Tector (beta) in their own CLASSIC TMGC menu, with the LCD drawn dot by dot. |
 | **Skins** | Your own pictures for a game's shell, and for the classic toys the screen behind the LCD and the icons (see Skins below). |
+| **LCD effect** | SETTINGS > SCREEN > LCD EFFECT: OFF (true colours), GRID (soft LCD colours and a fine pixel grid), MATRIX (the default: LCD colours with dark lines between the pixels, like the real screens) or STRIPE (red, green and blue stripes). INTENSITY (B steps 1X, 2X, 3X) sets how strong the pattern is. |
 | **Menu colour** | SETTINGS > SCREEN > THEME: TamaNest's menus in green, mint, sea glass, blue, lavender, pastel pink, pink, berry, amber or grey. |
 | **Custom status bars** | Hunger and happiness beside the game, in each toy's own style (hidden while the pet is out of its home). |
-| **Quick menu** | Hold C for 2 s while playing: brightness, sound, screen options (size, saturation, LCD look, display mode), extras (status bars, shell, battery, border clock, game speed), SAVE & QUIT, RESTART ROM. |
+| **Quick menu** | Hold C for 2 s while playing: brightness, sound, DISPLAY (size, LCD effect, saturation, palette, buttons), BORDER (shell, status bars, border clock, battery), GAME (audio, game speed, fast menus or screen off), EZTOOLS, DLC, screenshot, SAVE & QUIT, RESTART ROM, EXPORT SAVE. |
 | **EZTOOLS** | EZGOTCHI: edit Gotchi Points. EZCARE: fill hunger and happiness, cure sickness. |
 | **Export save** | Writes the game with your pet as a `.sav` / ROM image to `exports/`, cross compatible with TamaEmu and Paramix. Their exported `.sav` files work too: put them in `roms/` as they are (no renaming). |
 | **MyMeets (Meets/On/Some)** | Connect the MyMeets app (or MixingMeets) over Bluetooth, like the real toy: Gotchi Points, items and more. Bluetooth is only on while the game is in its app mode. |
-| **FAST MENUS (Meets/On/Some)** | Quick menu > EXTRAS: lists in the On's menus scroll faster than on the real toy (gameplay is not sped up). |
+| **FAST MENUS (Meets/On/Some)** | Quick menu > GAME: lists in the On's menus scroll faster than on the real toy (gameplay is not sped up). |
 | **Screenshots** | Quick menu > SCREENSHOT IN 3S: a 3-second countdown, then the game screen is saved to `screenshots/`. |
 | **DLC** | Put download files (items, food, games, destinations - also community patches, which arrive as destinations; locations for Meets/On/Some) in the game's folder in `dlc/`, then quick menu > DLC > ADD FROM SD. Works for iD, iD L, P's, 4U, 4U+ and Meets/On/Some. Files whose check number does not match (often fan-made) show a **!** and can be added anyway. |
-| **AUDIO** | Quick menu > AUDIO, for each game: ORIGINAL, FILTERED (softer) or ENHANCED (brighter). |
+| **AUDIO** | Quick menu > GAME > AUDIO, for each game: ENHANCED (brighter, the default), FILTERED (softer) or ORIGINAL (a plain buzzer tone; on Meets/On a match for the real toy's buzzer). |
 | **Date and time** | Set it by hand, or once from the internet with your time zone. It is never changed automatically. |
 | **Wi-Fi transfer** | FILE TRANSFER > WI-FI TRANSFER: upload, download and delete files on the SD card from any web browser on the same Wi-Fi, no app needed. A new access code every time; it only runs while the screen is open. |
 | **USB DRIVE** | FILE TRANSFER > USB DRIVE: the SD card appears on your computer (Mac, Windows, Linux, Android with USB-OTG), no card reader needed. It can also show a card TamaNest cannot read (e.g. exFAT) so you can reformat it as FAT32. |
@@ -228,7 +230,7 @@ TamaNest is free software under the **GNU GPL-3.0**.
   (https://github.com/azya52/BrickEmuPy, CC0); the Connection V3 and Tama-Go / Friends cores of **Paramix Studio**
   by mameise (GPL-3.0; the V3 core after BrickEmuPy, the Tama-Go core a port of **tamago** by asterick), and
   mameise's icons for those three toys.
-- Thanks to **Rurounik** for the classic toys and their extras (Digimon battles, Tama-Go figures, Friends Bump, the
+- Thanks to **Rurounik** for the classic toys and their extras (Digimon battles, Tama-Go figures, Friends Bump and the Friends link, the
   AUDIO modes, the classic palettes, case taps, the Connection V3 restart, the D-Tector's step counter and touch
   inputs), the MyMeets Bluetooth design, the button queue idea, the Meets/On drawing and speed-up ideas and findings
   for the LCD 1.54 (from their own port to that board).

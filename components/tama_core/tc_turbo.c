@@ -15,7 +15,7 @@
 #define DISPATCH() do { \
         if (__builtin_expect(pc - fwlo >= fwlen, 0)) goto L_refetch; \
         hw = *(const uint16_t *)(fwp + (pc - fwlo)); \
-        iaddr = pc; pc += 2; left--; ext_n = 0; \
+        iaddr = pc; pc += 2; left -= KW; ext_n = 0; \
         goto *T[hw >> 8]; } while (0)
 /* End of an instruction: anything unusual pending goes the slow way, else straight to the next one. */
 #define NEXT() do { if (__builtin_expect((slot | ins | chk | (left <= 0)) != 0, 0)) goto L_slow; DISPATCH(); } while (0)
@@ -164,8 +164,8 @@ static inline int nbt_f(int v, uint32_t h0) { tc_prof.nb_cyc += esp_cpu_get_cycl
                     /* replace mode: 63 of 64 calls computed natively; every 64th is run for real and \
                      * compared (continuous spot check). */ \
                     if (tc_hle_mode == 1 && (!tc_hle_spot_on || (++tc_hle.spot & 63) != 0 || tc_hle.pending)) { \
-                        r[4] = _res; left -= (int32_t)_cyc; tc_hle.done++; break; } \
-                    tc_hle.pending = 1; tc_hle.expect = _res; tc_hle.expect_cyc = _cyc; tc_hle.ret = _ret; tc_hle.t0 = CYC(); \
+                        r[4] = _res; left -= (int32_t)_cyc * KW; tc_hle.done++; break; } \
+                    tc_hle.pending = 1; tc_hle.expect = _res; tc_hle.expect_cyc = _cyc * (uint32_t)KW; tc_hle.ret = _ret; tc_hle.t0 = CYC(); \
                 } else tc_hle.bail++; \
             } \
         } \
@@ -227,6 +227,7 @@ void IRAM_ATTR tc_turbo(Emu *e, uint64_t ziel)
     uint32_t nb_pc = 0xFFFFFFFFu, nb_n = 0, nb_side = 0, nb_sp = 0, nb_fl = 0, nb_alr = 0, nb_ahr = 0, nb_fail = 0; uint64_t nb_t0 = 0;
     uint32_t nb_r[16]; int nb_on = 0;
     static uint32_t hle_draw_n;
+    const int32_t KW = tc_cyc_word;   /* (2026-12-11) clock cycles per 16-bit instruction word: 1, Plus Color 2 */
     const int hle_ok = tc_hle_mode ? hle_sig_ok(e) : 0;   /* engine kind: 0 none, 1 Plus Color, 2+ version 2 */
 
     if (e->halted || e->stopped) goto L_out;
@@ -271,7 +272,7 @@ L_refetch:
     if (!pc_ok(e, pc)) { e->stopped = true; FORCE_EVT(); e->stop_pc = pc; e->stop_code = pc; goto L_out; }
     tc_fetch_window(e, pc); fwp = e->fw_ptr; fwlo = e->fw_lo; fwlen = e->fw_len;
     hw = FETCH(pc);
-    iaddr = pc; pc += 2; left--; ext_n = 0;
+    iaddr = pc; pc += 2; left -= KW; ext_n = 0;
     goto *T[hw >> 8];
 
 L_ext:
@@ -279,7 +280,7 @@ L_ext:
     ext_n++;
     hw = FETCH(pc);
     if (ext_n > 2) { e->stopped = true; FORCE_EVT(); e->stop_pc = pc; e->stop_code = hw; goto L_out; }
-    iaddr = pc; pc += 2; left--;
+    iaddr = pc; pc += 2; left -= KW;
     goto *T[hw >> 8];
 
 L_bad:

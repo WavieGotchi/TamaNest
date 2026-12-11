@@ -9,6 +9,7 @@
 #include "classic/v3/v3lcd.inc"
 #include "classic/t7/tn_6502_api.h"
 #include "classic/t7/tn_t7_port.h"
+#include "classic/friends_link.h"   /* (Friends: the local link, after Rurounik's Friends V8) */
 /* (from classic/t7/t7.h; not included whole: its FLAG_* names would clash) */
 uint16_t t7_rtc_sec_addr(void);
 uint8_t t7_ram_read(uint16_t addr);
@@ -161,9 +162,12 @@ static void fb_tick(void)
 {
     unsigned tap = 0;
     if (s_fb_tap) { s_fb_tap = 0; tap = tn_friends_bump_wait(); }
-    const unsigned ev = tn_friends_bump_tick(s_us, tap, false, tap ? (uint32_t)(s_us * 2654435761u ^ s_tcyc) : 0);
+    extern unsigned tn_friends_local_drive(uint64_t, bool, uint32_t);
+    /* (the link's partner answers through the game's radio code; times in 4 MHz units, as Rurounik's core counts) */
+    const unsigned ev = fl_on() ? tn_friends_local_drive(s_us * 4u, false, fl_seed())
+                                : tn_friends_bump_tick(s_us * 4u, tap, false, tap ? (uint32_t)(s_us * 2654435761u ^ s_tcyc) : 0);
     if (ev) s_fb_event = (uint8_t)ev;
-    s_fb_state = tn_friends_bump_active() ? 2 : tn_friends_bump_wait() ? 1 : 0;
+    s_fb_state = tn_friends_bump_active() || fl_busy() ? 2 : tn_friends_bump_wait() ? 1 : 0;
 }
 static void fig_tick(void)
 {
@@ -173,6 +177,8 @@ static void fig_tick(void)
 }
 
 /* start the core (ee = the toy's EEPROM from a save, NULL = fresh); the order is Rurounik's (classic_6502.inc) */
+static bool s_fl_unlimited;                    /* Friends: the game's daily bump limit off (quick menu) */
+static bool t7_snap_now(void);
 static bool t7_start(const uint8_t *ee)
 {
     fig_drop(); tn_friends_bump_reset(); s_fb_tap = s_fb_state = s_fb_event = 0;
@@ -184,6 +190,7 @@ static bool t7_start(const uint8_t *ee)
     if (t7_is_friends() != (s_ci->size == 786432)) { t7_release(); return false; }
     t7_figure_set(0); t7_ir_bridge_enable(0); t7_snd_capture(0);
     t7_snd_config(s_ci->osc3, 32000); t7_snd_set_mode(1);
+    if (s_ci->size == 786432) fl_cpu_start(s_rom, s_ci->size, s_fl_unlimited); else fl_cpu_stop();
     return true;
 }
 
@@ -235,7 +242,7 @@ void cls_close(void)
     CLS_FREE(s_snap); s_snap = NULL;
     CLS_FREE(s_gsnap); s_gsnap = NULL; s_g = false;
     CLS_FREE(s_vsnap); s_vsnap = NULL; s_v3 = false;
-    if (s_t7) { fig_drop(); t7_snd_set_mode(0); t7_release(); tn_t7_bind(NULL, 0); }
+    if (s_t7) { fl_cpu_stop(); fig_drop(); t7_snd_set_mode(0); t7_release(); tn_t7_bind(NULL, 0); }
     CLS_FREE(s_tsnap); s_tsnap = NULL; s_t7 = false;
     s_ci = NULL; s_rom = NULL;
 }
@@ -475,12 +482,21 @@ static void t7_run_us(uint32_t us, uint8_t keys, void (*tone)(uint64_t ns, unsig
     if ((keys & 7) != s_gkeys) { s_gkeys = keys & 7; t7_set_buttons(s_gkeys); }   /* bit 0 A, 1 B, 2 C */
     while (us) {
         const uint32_t n = us > GPL_PIECE_US ? GPL_PIECE_US : us;
+        if (fl_on() && fl_cpu_service(s_us * 4u, t7_snap_now)) {
+            /* (Friends link menu / save: the game is held still; its time is skipped, not caught up later) */
+            s_us += n; us -= n;
+            s_tcyc = s_us * s_ci->osc3 / 1000000u;
+            if (s_hz) { s_hz = 0; if (tone) tone(s_us * 1000u, 0); }
+            continue;
+        }
         s_us += n; us -= n;
         const uint64_t want = s_us * s_ci->osc3 / 1000000u;
         if (want > s_tcyc) {
             const uint32_t did = t7_step_cycles((uint32_t)(want - s_tcyc));
-            if (!did) { s_t7 = false; return; }
-            s_tcyc += did;
+            extern bool tn_friends_local_gate_pending(void);
+            if (!did && fl_on() && tn_friends_local_gate_pending()) s_tcyc = want;   /* (stopped at the link gate) */
+            else if (!did) { s_t7 = false; return; }
+            else s_tcyc += did;
         }
         const unsigned hz = t7_snd_tone_hz(NULL);
         if (hz != s_hz) { s_hz = hz; if (tone) tone(s_us * 1000u, hz); }
@@ -1041,16 +1057,24 @@ bool cls_snapshot(void)
     if (s_g) { if (!s_gsnap) return false; mini_save(s_gsnap); return true; }
     if (s_v3) { if (!s_vsnap) return false; v3_state_save(s_vsnap); return true; }
     if (s_t7) {
-        if (!s_tsnap) return false;
-        t7_eeprom_flush();
-        if (t7_serialize_state(s_tsnap, s_tcore) != s_tcore) return false;
-        tn_t7_ee_export(s_tsnap + s_tcore);
-        return true;
+        if (fl_busy()) return false;               /* (Friends: not in the middle of a link; it saves itself after) */
+        return t7_snap_now();
     }
     if (!s_c || !s_snap || s_c->s.illegal) return false;
     *s_snap = s_c->s;
     return true;
 }
+static bool t7_snap_now(void)
+{
+    if (!s_tsnap) return false;
+    t7_eeprom_flush();
+    if (t7_serialize_state(s_tsnap, s_tcore) != s_tcore) return false;
+    tn_t7_ee_export(s_tsnap + s_tcore);
+    return true;
+}
+uint32_t cls_snapshot_crc(void) { return s_t7 && s_tsnap ? cls_crc32(s_tsnap, T7_SAVE_SIZE) : 0; }
+bool cls_friends_link(void) { return s_t7 && fl_on(); }
+void cls_friends_unlimited(bool on) { s_fl_unlimited = on; if (s_t7) fl_set_unlimited(on); }   /* (emulator task) */
 bool cls_write_snapshot(const char *path)
 {
     if (!s_ci) return false;

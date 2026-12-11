@@ -268,6 +268,7 @@ extern void (*tc_lcd_done_hook)(Emu *e, int x0, int y0, int x1, int y1);   /* ga
 extern void (*tc_lcd_row_hook)(Emu *e, int x0, int x1, int y);            /* one row of the window written */
 extern void (*tc_io_write_hook)(Emu *e);   /* called after every guest write to I/O registers (e->cycles is current) */
 extern int tc_idle_skip;
+extern int tc_cyc_word;         /* clock cycles per 16-bit instruction word (1; Plus Color / Hexagontchi 2) */
 extern int tc_use_turbo;        /* 1 = threaded interpreter tc_turbo (default), 0 = original tc_exec */
 void tc_turbo(Emu *e, uint64_t ziel);
 /* High-level emulation of the Plus Color pixel compositor (tc_hle.c). 0 off, 1 replace, 2 verify. */

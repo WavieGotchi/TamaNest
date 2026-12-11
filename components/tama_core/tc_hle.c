@@ -566,6 +566,11 @@ int tc_hle_draw(Emu *e, int kind, uint32_t *pcp, uint32_t *spp, uint32_t *flp, i
     uint32_t *R = e->r, sp = *spp, fl = *flp, pc = *pcp + D;
     int32_t left = *leftp;
     if (left <= 0) return 0;
+    /* (2026-12-11) the loops count instruction words; with tc_cyc_word clock cycles per word the budget is converted
+     * to words (rounded up: the interpreter also stops only once the budget is used up) and the words back to cycles */
+    const int32_t KW = tc_cyc_word, LC = left;
+    if (KW > 1) left = (left + KW - 1) / KW;
+    const int32_t LW = left;
     tc_hle_draw_runs++;
 /* instruction at A, next at N: charge its words, stop if an event is due */
 #define HI(A, N)  do { left -= (int32_t)(((N) - (A)) >> 1); if (left <= 0) { pc = (N); goto out; } } while (0)
@@ -714,7 +719,7 @@ L3a9c:
         if (t) goto L39f8;
     }
 out:
-    *pcp = pc - D; *spp = sp; *flp = fl; *leftp = left;      /* back to this game's addresses */
+    *pcp = pc - D; *spp = sp; *flp = fl; *leftp = KW > 1 ? LC - KW * (LW - left) : left;      /* back to this game's addresses */
     return 1;
 #undef HI
 #undef HD
@@ -889,6 +894,11 @@ int tc_hle_draw2(Emu *e, int kind, uint32_t *pcp, uint32_t *spp, uint32_t *flp, 
     uint32_t *R = e->r, sp = *spp, fl = *flp, pc = *pcp;
     int32_t left = *leftp;
     if (left <= 0 || kind < 2 || kind == 5 || kind > 9) return 0;
+    /* (2026-12-11) the loops count instruction words; with tc_cyc_word clock cycles per word the budget is converted
+     * to words (rounded up: the interpreter also stops only once the budget is used up) and the words back to cycles */
+    const int32_t KW = tc_cyc_word, LC = left;
+    if (KW > 1) left = (left + KW - 1) / KW;
+    const int32_t LW = left;
     uint32_t B = kind == 3 ? 0x19au : 0;                      /* P's: same code, 0x19a bytes later; 4U+: per loop */
     const uint16_t *W = kind == 3 ? hd2_words_ps : hd2_words_idl;
     uint32_t BUF = kind == 4 ? 0x1810u : kind == 3 ? 0x167cu : 0x11e8u;   /* pixel buffer */
@@ -1320,7 +1330,7 @@ U98e:
 #undef HDNA
 
 out:
-    *pcp = pc; *spp = sp; *flp = fl; *leftp = left;
+    *pcp = pc; *spp = sp; *flp = fl; *leftp = KW > 1 ? LC - KW * (LW - left) : left;
     return 1;
 #undef HI
 #undef HDN

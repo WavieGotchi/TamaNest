@@ -40,8 +40,14 @@ Parts of TamaNest are based on the work of other people. Their copyright and lic
 - **Digimon battles** (`main/classic/classic_dm_link.h`) by **Rurounik**, used unchanged: two E0C6200 cores wired
   together on the toys' link pin. The opponents (`classic_dm_opponents.h`) are not shipped: TamaNest makes them at
   run time from the player's own Digimon ROMs, following Rurounik's set-up.
-- **Classic sound profiles** (`main/classic/classic_audio.h`, the AUDIO setting's FILTERED and ENHANCED) and **Friends
-  Bump** (`main/classic/t7/friends_bump.h`) by **Rurounik**, used with the changes noted at the top of each file.
+- **Classic sound profiles** (`main/classic/classic_audio.h`, the AUDIO setting's FILTERED and ENHANCED) by **Rurounik**,
+  used with the changes noted at the top of the file.
+- **Friends link** (`main/classic/t7/friends_bump22.h`, `friends_v8_*.h`) by **Rurounik** (from their Friends V8 work,
+  GNU GPL version 3): Bump, and the visits, exchanges, BFF and Special connections with a friend made from the game's
+  own data. Used with these changes, marked in the files: no font or character pictures are shipped (TamaNest draws
+  the friend list in its own menus and reads the game's sample names and character pictures from the player's ROM),
+  and the hooks in the core (`t7_run.inc`, `t7.c`, `tn_t7_port.c`) and the board glue (`main/classic/friends_link.c`)
+  are TamaNest's adaptation of Rurounik's.
 - **GPL191X interpreter** (`main/classic/mini191x.c`, `.h`) by **Rurounik** (TamaNest contribution, GNU GPL version 3),
   used unchanged (their newer version of 2026-12-08, with the D-Tector's step timer and Wave inputs): the General
   Plus GPL191X of the Tamagotchi Mini (2017) and the Digimon D-Tector, based on
@@ -71,6 +77,10 @@ Parts of TamaNest are based on the work of other people. Their copyright and lic
   radio-module delay loops and the location of the flash byte loop that TamaNest runs natively (`t18cpu.c`), and for
   the Waveshare ESP32-S3-LCD-1.54: the pin map (checked against Waveshare's examples) and keeping the LCD's pins
   set up during light sleep (`bsp/esp32_s3_touch_lcd_1_54`).
+  Their December 2026 display and Wi-Fi work (TamaNest 1.7.0): the MATRIX and STRIPE patterns of LCD EFFECT, the
+  safer Meets/On start (memory checks before the translator runs, a save that cannot be loaded is left untouched),
+  the Wi-Fi scan / connect retries, the Meets/On stable-picture and room-buffer improvements (`main/t18_game.c`) and
+  the LCD 1.54's batched screen sending; and the Friends link (see Classic core).
 
 ## Fonts
 

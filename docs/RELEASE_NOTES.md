@@ -1,3 +1,49 @@
+# TamaNest 1.7.0
+
+## Thank you, Rurounik
+
+A lot of this release is **Rurounik**'s work again: the Friends link, the new LCD EFFECT patterns, the safer Meets/On
+start, the Wi-Fi retries and the faster screen on the LCD 1.54. I brought it into TamaNest and tested it on both
+boards. Thank you, Rurounik!
+
+## New
+
+- **Friends link (Tamagotchi Friends):** EXCHANGE, BFF, VISIT and SPECIAL now work without a second toy. In the game's
+  connection menu TamaNest shows a list instead of the radio: meet a new friend, or one you have met before (with
+  their friendship level). Quick menu > GAME > BUMP LIMIT can lift the game's daily limit.
+- **LCD EFFECT** replaces LCD SHADER (SETTINGS > SCREEN, or the quick menu's DISPLAY): OFF, GRID, MATRIX or STRIPE,
+  each explained on screen. MATRIX (dark gaps between the pixels, like the real screens) is the new default on the
+  AMOLED 2.16; if you had changed LCD SHADER before, your choice is kept. INTENSITY (1X, 2X, 3X) sets how strong the
+  pattern is, and the effect now covers the shell, the status bars, the battery and the clock too.
+- **Quick menu tidied up:** BRIGHTNESS, SOUND, then DISPLAY (size, LCD effect, saturation, palette, buttons),
+  BORDER (shell, status bars, border clock, battery) and GAME (audio, game speed, fast menus or screen off). Each
+  one only lists what the game you are playing uses. MENU BAR, LOADING and THEME are only in SETTINGS > SCREEN now.
+
+## Improvements
+
+- **ENHANCED sound is the new default** for every game (quick menu > GAME > AUDIO). If you had picked FILTERED
+  for a game, it stays; ORIGINAL is still there if you prefer the plain buzzer.
+- **Plus Color minigames** now run at the real toy's speed (they ran about twice as fast). This also applies to
+  Hexagontchi.
+- **Smoother screen on the AMOLED 2.16:** game pictures reach the screen about twice as fast.
+- **Meets/On/Some:** a safer start (a save that cannot be loaded is left untouched and you are told), and steadier
+  pictures.
+- **Wi-Fi:** finding networks and connecting try again by themselves when memory is short.
+- **LCD 1.54:** faster screen updates.
+
+## Known issues
+
+- **Meets/On/Some after MyMeets (LCD 1.54):** receiving an item can be slow again (around a minute and a half of PLEASE WAIT),
+  and TamaNest restarts when you leave the game afterwards. Your game is saved before the restart. A fix is on the
+  way.
+
+## Removed
+
+- **DISPLAY (AUTHENTIC / BALANCED / SMOOTH)** and **TIMING**: every game now uses the smooth setting, which looked
+  best in every test.
+
+<br>
+
 # TamaNest 1.6.2
 
 ## Fixes

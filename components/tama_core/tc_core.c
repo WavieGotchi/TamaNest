@@ -77,6 +77,10 @@ uint32_t tc_side_ops;
 volatile uint32_t tc_idle_events;   /* the game reached an idle loop (frame work done), counted for the display */
 int tc_idle_skip = 1;
 int tc_use_turbo = 1;
+/* (2026-12-11, issue #1) Clock cycles each 16-bit instruction word costs. 1 = the old rule (all iD-family games).
+ * Plus Color / Hexagontchi: 2 - measured against a real Plus Color's minigames (apple game: falls ~2.0x slower,
+ * apples ~1.9x further apart than with 1); the timers keep counting real clock cycles. Set by the launcher. */
+int tc_cyc_word = 1;
 void (*tc_pc_hook)(uint32_t pc);
 volatile uint32_t tc_sleeps;
 void (*tc_io_write_hook)(Emu *e);

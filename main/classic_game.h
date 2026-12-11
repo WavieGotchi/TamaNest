@@ -136,6 +136,9 @@ bool cls_clock_follow(int board, int *was);
 void cls_clock_follow_reset(void);
 void cls_clock_date(int month, int day);              /* board date for clocks that keep one (V3); 0 = unknown */
 
+uint32_t cls_snapshot_crc(void);                     /* (Friends) CRC of the copied state, as the .sav stores it */
+bool cls_friends_link(void);                          /* Friends: the local link (menus when the game connects) */
+void cls_friends_unlimited(bool on);                  /* Friends: the game's daily bump limit off (emulator task) */
 bool cls_snapshot(void);                                /* copy the state (call from the emulator task) */
 bool cls_write_snapshot(const char *path);              /* write the copy (any task) */
 bool cls_load(const char *path);                        /* false: no save / not for this ROM */
