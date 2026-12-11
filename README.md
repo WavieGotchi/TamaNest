@@ -92,13 +92,15 @@ it is done.
 Everything works the same on both boards, with a few differences on the smaller LCD 1.54:
 
 - **Screen:** 240 x 240 pixels, so the game is drawn at 1.5 screen pixels per game pixel with softened edges (the
-  AMOLED 2.16 shows each game pixel as a crisp 3 x 3 block). SIZE offers NORMAL, LARGE and FULL.
+  AMOLED 2.16 shows each game pixel as a crisp 3 x 3 block). SIZE offers NORMAL, LARGE and FULL, plus SHARP: each
+  game pixel as a crisp 2 x 2 block, filling the screen and cutting a little off the edges.
 - **Typing:** Wi-Fi passwords are typed with the buttons, or use SET UP WITH A PHONE.
 - **Clock:** the board has no clock chip with its own battery, so the clock stops while it is switched off. TamaNest
   remembers the time it was switched off and asks at the next start: CONTINUE FROM that time, SET FROM INTERNET (a few
   seconds) or set it BY HAND.
-- **Colours:** SATURATION goes up to 120 % (default 100 %). LCD EFFECT is COLOUR by default (LCD colours, no pixel grid);
-  SHARP shows each game pixel as 2 x 2 screen pixels, cutting a little off the edges.
+- **Colours:** SATURATION goes up to 120 % (default 100 %). LCD EFFECT offers OFF, COLOUR (LCD colours, the default),
+  MATRIX and STRIPE. MATRIX and STRIPE need SIZE SHARP (at the other sizes they look like COLOUR); choosing SHARP
+  switches COLOUR to MATRIX 1X. There is no pixel grid in the menus on this board.
 - **Power:** hold the middle key (PWR) for 5 seconds: TamaNest saves the game and switches off when you let go.
   Press the middle key to switch on. (On USB power the board stays on.)
 
@@ -179,9 +181,10 @@ top to bottom).
 | **Automatic saves** | When you leave a game and every 5 minutes, plus a daily backup of each game's save (last 7 days). The game's own saves (purchases, items) are kept. |
 | **ROM folders** | Put ROMs loose in `roms/` or in folders of your own (one level). TamaNest offers once to sort known ROMs into one folder per toy (SETTINGS > ROM FOLDERS: AUTO / OFF). If a ROM file changes, TamaNest notices, reads it again and asks before loading a save made with the old file (SAVE CHECK). |
 | **Shell colours** | Quick menu > BORDER > SHELL, for each game: AUTO (the toy's own colour), OFF, 17 built-in colours or your own (see below). At the normal size the colour changes live around the game. |
+| **Friends link** | Tamagotchi Friends: EXCHANGE, BFF, VISIT and SPECIAL without a second toy. In the game's connection menu TamaNest lists a new friend to meet, or friends you have met before with their friendship level. |
 | **Classic toys** | The original Tamagotchi (P1, P2, Angel, Morino, Umino, Genjintchi, Mothra, Tamaotch, Yasashii), Tamagotchi Mini (2017), Connection V3, Friends and Tama-Go, and Digimon V1-V4 and the D-Tector (beta) in their own CLASSIC TMGC menu, with the LCD drawn dot by dot. |
 | **Skins** | Your own pictures for a game's shell, and for the classic toys the screen behind the LCD and the icons (see Skins below). |
-| **LCD effect** | SETTINGS > SCREEN > LCD EFFECT: OFF (true colours), GRID (soft LCD colours and a fine pixel grid), MATRIX (the default: LCD colours with dark lines between the pixels, like the real screens) or STRIPE (red, green and blue stripes). INTENSITY (B steps 1X, 2X, 3X) sets how strong the pattern is. |
+| **LCD effect** | SETTINGS > SCREEN > LCD EFFECT, or quick menu > DISPLAY: OFF (true colours), GRID (soft LCD colours and a fine pixel grid), MATRIX (the default: LCD colours with dark gaps between the pixels, like the real screens) or STRIPE (a red and a blue edge on each pixel), each explained on screen. INTENSITY (B steps 1X, 2X, 3X) sets how strong the pattern is. The pattern also covers the shell, status bars, battery and clock at the normal size. Classic toys draw their own LCD dots, so it does not apply to them. |
 | **Menu colour** | SETTINGS > SCREEN > THEME: TamaNest's menus in green, mint, sea glass, blue, lavender, pastel pink, pink, berry, amber or grey. |
 | **Custom status bars** | Hunger and happiness beside the game, in each toy's own style (hidden while the pet is out of its home). |
 | **Quick menu** | Hold C for 2 s while playing: brightness, sound, DISPLAY (size, LCD effect, saturation, palette, buttons), BORDER (shell, status bars, border clock, battery), GAME (audio, game speed, fast menus or screen off), EZTOOLS, DLC, screenshot, SAVE & QUIT, RESTART ROM, EXPORT SAVE. |
@@ -232,8 +235,9 @@ TamaNest is free software under the **GNU GPL-3.0**.
   mameise's icons for those three toys.
 - Thanks to **Rurounik** for the classic toys and their extras (Digimon battles, Tama-Go figures, Friends Bump and the Friends link, the
   AUDIO modes, the classic palettes, case taps, the Connection V3 restart, the D-Tector's step counter and touch
-  inputs), the MyMeets Bluetooth design, the button queue idea, the Meets/On drawing and speed-up ideas and findings
-  for the LCD 1.54 (from their own port to that board).
+  inputs), the MyMeets Bluetooth design, the button queue idea, the Meets/On drawing and speed-up ideas, the MATRIX
+  and STRIPE patterns of LCD EFFECT, the safer Meets/On start, the Wi-Fi retries, and findings and faster screen
+  updates for the LCD 1.54 (from their own port to that board).
 - Fonts: **Press Start 2P** (CodeMan38) and **Silkscreen** (Jason Kottke), SIL Open Font License 1.1.
 - Installer: **ESP Web Tools** (Apache-2.0), and Google's **web-serial-polyfill** (Apache-2.0) for Android.
   USB drive: Espressif **esp_tinyusb**.
