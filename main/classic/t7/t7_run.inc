@@ -10,6 +10,7 @@
 #ifdef T7_FASTRUN
 #include "t7_sound.h"
 extern void tn_friends_bump_poll(uint16_t pc);   /* TamaNest 2026-12-08: Friends Bump */
+extern bool tn_friends_local_rf_entry(uint16_t pc);   /* TamaNest 2026-12-11: Rurounik's Friends V8 link gate */
 static void ir_hooks(void)
 {
   if (CPU.pc == 0x60C4) {
@@ -92,6 +93,7 @@ uint32_t T7_HOT t7_cpu_run(uint32_t budget)
 #define BR(cond) do { int32_t _o = (int8_t)FETCH(); if (cond) pc = (pc + (uint32_t)_o) & 0xFFFF; } while (0)
 
   while (cyc < budget) {
+    if (g_t7_static_off && (pc==0x820c||pc==0x847e) && tn_friends_local_rf_entry((uint16_t)pc)) break;   /* TamaNest 2026-12-11 (Friends V8) */
     if (b3 && (pc == 0x60C4 || pc == 0x7926)) { T7R_SAVE(); ir_hooks(); T7R_LOAD(); }
     if (chk) {
 #ifdef T7_STOP

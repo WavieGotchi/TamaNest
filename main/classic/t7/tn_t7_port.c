@@ -31,3 +31,13 @@ int persist_page_count(void){return 16;}
 int persist_page_size(void){return 256;}
 int persist_backup_page(int p,uint8_t *out){return p>=0&&p<16?persist_read_data(100u+(unsigned)p,out,256):-1;}
 void persist_restore_page(int p,const uint8_t *in){if(p>=0&&p<16)(void)persist_write_data(100u+(unsigned)p,in,256);}
+
+/* TamaNest 2026-12-11 (Rurounik's Friends V8): the game's daily limit on bumps, in the core's private
+ * copy of the ROM's common code ($DF08), never in the ROM file or a save. unlimited = no limit. */
+#include "friends_v8_native.h"
+extern uint8_t *g_static_rom;
+extern uint32_t g_t7_static_off;
+bool tn_friends_v8_limit(bool unlimited){
+    return tn_size==786432u&&g_t7_static_off==0x4000u&&
+        tn_fv8_apply_limit(g_static_rom,0x4000,true,unlimited);
+}

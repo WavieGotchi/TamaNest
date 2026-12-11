@@ -153,7 +153,9 @@ uint32_t T7_HOT t7_step_cycles(uint32_t target_cycles)
 {
   if (!g_initialised) return 0;
   uint32_t spent = 0;
+  extern bool tn_friends_local_gate_pending(void);
   while (spent < target_cycles) {
+    if (g_t7_static_off && tn_friends_local_gate_pending()) break;   /* TamaNest 2026-12-11 (Friends V8 link gate) */
     uint32_t step = target_cycles - spent;
     uint32_t to_video = VIDEO_PERIOD_CYCLES - s_video_accumulator;
     uint32_t to_tbh   = TBH_RATE - s_tbh_accumulator;
@@ -174,6 +176,7 @@ uint32_t T7_HOT t7_step_cycles(uint32_t target_cycles)
       while (did < step) did += t7_cpu_step();
     }
 #endif
+    if (g_t7_static_off && !did) break;   /* (the run loop stopped at the Friends link gate) */
     spent += did;
     s_video_accumulator += did;
     if (s_video_accumulator >= VIDEO_PERIOD_CYCLES) {

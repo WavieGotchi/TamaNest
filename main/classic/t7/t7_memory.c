@@ -340,7 +340,7 @@ static void io_write_porta(uint8_t reg, uint8_t value)
   (void)s_last_csn;   // PortA-Logging entfernt (war nur Rauschen + Serial-Flut)
 }
 
-static unsigned tn_friends_bump_mode(void);   /* TamaNest 2026-12-08: Friends Bump (friends_bump.h) */
+static unsigned tn_friends_bump_mode(void);   /* TamaNest 2026-12-08: Friends Bump (friends_bump22.h) */
 static uint8_t io_read_porta(uint8_t reg)
 {
   (void)reg;
@@ -505,4 +505,4 @@ void t7_fire_nmi(uint8_t i)
   t7_cpu_nmi();
 }
 
-#include "friends_bump.h"   /* TamaNest 2026-12-08: Rurounik's Friends Bump */
+#include "friends_bump22.h"   /* TamaNest 2026-12-11: Rurounik's Friends Bump + V8 link (was friends_bump.h) */
