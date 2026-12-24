@@ -180,6 +180,9 @@ static const char PAGE_CSS[] =
     "#prog p{margin:6px 0 0;font-size:.9rem}"
     ".drop{outline:3px dashed #1c2a14;outline-offset:-6px}"
     ".note{font-size:.85rem;color:#34482a;margin-top:14px}"
+    ".sel{display:flex;flex-wrap:wrap;gap:6px;align-items:center;background:#eef7e2;border:2px solid #1c2a14;padding:8px;margin:0 0 8px}"
+    ".sel span{flex:1 1 100%;font:.6rem/1.5 P2,ui-monospace,monospace;overflow-wrap:anywhere}.sel button{padding:7px 8px 5px;font-size:.55rem}"
+    "li input[type=checkbox]{width:22px;height:22px;margin:0;flex:none;accent-color:#1c2a14}"
     "input[type=text]{width:100%;box-sizing:border-box;font:inherit;padding:10px;border:2px solid #1c2a14;background:#eef7e2}"
     "</style></head><body><main><h1>TAMANEST</h1>";
 
@@ -198,7 +201,8 @@ static const char PAGE_APP[] =
     "<p class=hint id=hint></p>"
     "<div class=tools><label class=btn>UPLOAD FILES<input type=file id=up multiple hidden></label>"
     "<label class=btn>UPLOAD FOLDER<input type=file id=upd webkitdirectory multiple hidden></label>"
-    "<button id=nf>NEW FOLDER</button></div><div id=prog></div><ul id=list></ul></div>"
+    "<button id=nf>NEW FOLDER</button></div><div id=sel></div><div id=prog></div><ul id=list></ul></div>"
+    "<p class=note>Tick files or folders to rename, move or copy them: MOVE or COPY, open the folder they should go to, then PASTE HERE.</p>"
     "<p class=note>You can also drop files or whole folders on this page to upload them into the open folder. "
     "Keep TamaNest on its WI-FI TRANSFER screen while you work.</p>"
     "<p class=note>Chrome may call a download insecure. That is because this page uses http: devices on a home "
@@ -221,16 +225,45 @@ static const char PAGE_APP[] =
     "var it=j.items.slice().sort(function(x,y){return(y.d-x.d)||x.n.toLowerCase().localeCompare(y.n.toLowerCase())}),s='';"
     "if(d!='/')s+='<li><span class=n><a href=# data-d=\"'+E(d.substring(0,d.lastIndexOf('/'))||'/')+'\">.. (up)</a></span></li>';"
     "it.forEach(function(x){var f=J(d,x.n),q=encodeURIComponent(f);"
-    "if(x.d)s+='<li><span class=n><a href=# data-d=\"'+E(f)+'\">'+E(x.n)+' /</a></span><span class=a><button class=del data-x=\"'+E(f)+'\">DELETE</button></span></li>';"
-    "else s+='<li><span class=n>'+E(x.n)+'</span><span class=s>'+F(x.s)+'</span><span class=a>'"
+    "if(x.d)s+='<li><input type=checkbox data-k=1 data-c=\"'+E(f)+'\"><span class=n><a href=# data-d=\"'+E(f)+'\">'+E(x.n)+' /</a></span><span class=a><button class=del data-x=\"'+E(f)+'\">DELETE</button></span></li>';"
+    "else s+='<li><input type=checkbox data-k=0 data-c=\"'+E(f)+'\"><span class=n>'+E(x.n)+'</span><span class=s>'+F(x.s)+'</span><span class=a>'"
     "+(/\\.bmp$/i.test(x.n)?'<a class=btn target=_blank href=\"/api/get?inline=1&f='+q+'\">VIEW</a>':'')"
     "+'<a class=btn href=\"/api/get?f='+q+'\" download>DOWNLOAD</a><button class=del data-x=\"'+E(f)+'\">DELETE</button></span></li>'});"
-    "if(!it.length)s+='<li><span class=n>(empty folder)</span></li>';$('list').innerHTML=s})"
+    "if(!it.length)s+='<li><span class=n>(empty folder)</span></li>';$('list').innerHTML=s;bars()})"
     ".catch(function(){alert('TamaNest did not answer. Is its WI-FI TRANSFER screen still open?')})}"
-    "document.addEventListener('click',function(e){var t=e.target.closest('[data-d],[data-x]');if(!t)return;e.preventDefault();"
+    "document.addEventListener('click',function(e){var t=e.target.closest('[data-d],[data-x],[data-o]');if(!t)return;e.preventDefault();if(t.dataset.o!==undefined)return op(t.dataset.o);"
     "if(t.dataset.d!==undefined)return load(t.dataset.d);var f=t.dataset.x;"
     "if(!confirm('Delete '+f.substring(f.lastIndexOf('/')+1)+'? This cannot be undone.'))return;"
     "fetch('/api/del?f='+encodeURIComponent(f),{method:'POST'}).then(function(r){return r.json()}).then(function(j){if(j.error)alert(j.error);load(D)})});"
+    "var C=null,NA='TamaNest did not answer. Is its WI-FI TRANSFER screen still open?';"
+    "function S(){return Array.prototype.slice.call(document.querySelectorAll('[data-c]:checked'))}"
+    "function bars(){var s=S(),h='';if(s.length){var fo=s.every(function(c){return c.dataset.k=='0'});"
+    "h+='<div class=sel><span>'+s.length+' SELECTED</span>'+(s.length==1?'<button data-o=ren>RENAME</button>':'')+'<button data-o=mv>MOVE</button>'+(fo?'<button data-o=cp>COPY</button>':'')+'<button data-o=clr>CLEAR</button></div>'}"
+    "if(C){var nm=C.items.map(function(x){return x.n}).join(', ');if(nm.length>70)nm=nm.slice(0,67)+'...';"
+    "h+='<div class=sel><span>'+(C.op=='mv'?'TO MOVE':'TO COPY')+' ('+C.items.length+'): '+E(nm)+'</span><button data-o=paste>PASTE HERE</button><button data-o=cancel>CANCEL</button></div>'}"
+    "$('sel').innerHTML=h}"
+    "function post(u){return fetch(u,{method:'POST'}).then(function(r){return r.json()})}"
+    "function op(o){var s=S();"
+    "if(o=='clr'){s.forEach(function(c){c.checked=false});return bars()}"
+    "if(o=='cancel'){C=null;return bars()}"
+    "if(o=='mv'||o=='cp'){C={op:o,items:s.map(function(c){var f=c.dataset.c;return{f:f,n:f.substring(f.lastIndexOf('/')+1),d:c.dataset.k=='1'}})};s.forEach(function(c){c.checked=false});return bars()}"
+    "if(o=='ren'){var f=s[0].dataset.c,n=f.substring(f.lastIndexOf('/')+1),rom=s[0].dataset.k=='0'&&/^\\/roms(\\/|$)/i.test(D);"
+    "var m=prompt('New name for '+n+':'+(rom?'\\n(A game keeps its save under its file name. Rename its files in SAVES too, or it starts fresh.)':''),n);"
+    "if(!m||(m=m.trim())==n)return;if(/[\\/\\\\:*?\"<>|]/.test(m))return alert('A name cannot contain / \\\\ : * ? \" < > |');"
+    "return post('/api/move?f='+encodeURIComponent(f)+'&t='+encodeURIComponent(J(D,m))).then(function(j){if(j.error)alert(j.error);load(D)}).catch(function(){alert(NA);load(D)})}"
+    "if(o=='paste')paste()}"
+    "function paste(){var c=C,i=0,P=$('prog');C=null;bars();"
+    "function have(m){return L.filter(function(y){return y.n.toLowerCase()==m.toLowerCase()})[0]}"
+    "function next(){if(i>=c.items.length){P.innerHTML='';return load(D)}"
+    "var x=c.items[i++],par=x.f.substring(0,x.f.lastIndexOf('/'))||'/',n=x.n,o=0;"
+    "if(c.op=='mv'){if(par==D)return next();if(x.d&&(D+'/').toLowerCase().indexOf((x.f+'/').toLowerCase())==0){alert(n+' cannot go inside itself.');return next()}}"
+    "else if(par==D){var b=n,e='',k=n.lastIndexOf('.');if(k>0){b=n.slice(0,k);e=n.slice(k)}n=b+' copy'+e;for(var q=2;have(n);q++)n=b+' copy '+q+e}"
+    "var h=have(n);if(h){if(h.d||x.d){alert(n+' is already in this folder, so it was left where it was.');return next()}"
+    "if(!confirm(n+' is already in this folder. Replace it?'))return next();o=1}"
+    "P.innerHTML='<p>'+(c.op=='mv'?'Moving ':'Copying ')+E(n)+' ('+i+' of '+c.items.length+')</p>';"
+    "post('/api/'+(c.op=='mv'?'move':'copy')+'?f='+encodeURIComponent(x.f)+'&t='+encodeURIComponent(J(D,n))+(o?'&o=1':'')).then(function(j){if(j.error)alert(n+': '+j.error);next()}).catch(function(){alert(NA);load(D)})}"
+    "next()}"
+    "$('list').addEventListener('change',bars);"
     "$('nf').onclick=function(){var n=prompt('Name of the new folder:');if(!n)return;"
     "fetch('/api/mkdir?d='+encodeURIComponent(J(D,n.trim())),{method:'POST'}).then(function(r){return r.json()}).then(function(j){if(j.error)alert(j.error);load(D)})};"
     /* (2026-12-22, player: dropping a folder failed) items = [{f: File, p: path below the open folder}]; the folders
@@ -452,6 +485,57 @@ static esp_err_t do_put(httpd_req_t *r)
     return httpd_resp_sendstr(r, "{\"ok\":1}");
 }
 
+/* Copy a file (player megiver 2026-12-24: move files between folders). Runs in the transfer task like uploads.
+ * f = from, t = to, o = 1 replaces a file already at t. Written as t.part, then renamed. */
+static esp_err_t do_copy(httpd_req_t *r)
+{
+    char f[256], t[256], o[4], full[300], to[300], part[310];
+    if (!qarg(r, "f", f, sizeof f) || !path_ok(f) || !qarg(r, "t", t, sizeof t) || !path_ok(t) || !strcmp(t, "/"))
+        return send_json_err(r, "400 Bad Request", "Not a valid name.");
+    const bool over = qarg(r, "o", o, sizeof o) && o[0] == '1';
+    full_path(full, sizeof full, f);
+    full_path(to, sizeof to, t);
+    struct stat st, st2;
+    if (stat(full, &st) != 0) return send_json_err(r, "404 Not Found", "It is not there any more.");
+    if (S_ISDIR(st.st_mode)) return send_json_err(r, "400 Bad Request", "Folders cannot be copied, only files (folders can be moved).");
+    if (!strcasecmp(full, to)) return send_json_err(r, "409 Conflict", "That is the same file.");
+    if (stat(to, &st2) == 0 && (S_ISDIR(st2.st_mode) || !over)) return send_json_err(r, "409 Conflict", "That name is already used there.");
+    uint64_t tot = 0, fr = 0;
+    esp_vfs_fat_info(ROOT, &tot, &fr);
+    if ((uint64_t)st.st_size + 256 * 1024 > fr) return send_json_err(r, "507 Insufficient Storage", "The SD card is too full to copy this file.");
+    snprintf(part, sizeof part, "%s.part", to);
+    int in = open(full, O_RDONLY);
+    if (in < 0) return send_json_err(r, "500 Internal Server Error", "Could not read the file.");
+    int out = open(part, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (out < 0) { close(in); return send_json_err(r, "500 Internal Server Error", "Could not create the copy (is the name allowed on the SD card?)."); }
+    st_set("COPYING", t, 0, (long)st.st_size, 1);
+    const int64_t t0 = esp_timer_get_time();
+    long done = 0;
+    bool ok = true;
+    while (!s_stopping) {
+        int n = read(in, s_buf, FBUF);
+        if (n < 0) { ok = false; break; }
+        if (n == 0) break;
+        if (write(out, s_buf, n) != n) { ok = false; break; }
+        done += n;
+        st_progress(done);
+    }
+    if (s_stopping || done != (long)st.st_size) ok = false;
+    close(in);
+    if (close(out) != 0) ok = false;
+    if (ok) {
+        if (over) unlink(to);
+        if (rename(part, to) != 0) ok = false;
+    }
+    if (!ok) unlink(part);
+    st_set(ok ? "COPIED" : "FAILED", t, done, (long)st.st_size, 0);
+    const int64_t ms = (esp_timer_get_time() - t0) / 1000;
+    ESP_LOGI(TAG, "Copied a file: %s, %ld bytes in %lld ms", ok ? "ok" : "FAILED", done, ms);
+    if (!ok) return send_json_err(r, "500 Internal Server Error", "The copy could not be written.");
+    httpd_resp_set_type(r, "application/json");
+    return httpd_resp_sendstr(r, "{\"ok\":1}");
+}
+
 static esp_err_t h_font(httpd_req_t *r)            /* the pixel font for the headings (no access code needed) */
 {
     httpd_resp_set_type(r, "font/woff2");
@@ -484,6 +568,7 @@ static esp_err_t queue_job(httpd_req_t *r, esp_err_t (*fn)(httpd_req_t *))
 }
 static esp_err_t h_get(httpd_req_t *r) { return queue_job(r, do_get); }
 static esp_err_t h_put(httpd_req_t *r) { return queue_job(r, do_put); }
+static esp_err_t h_copy(httpd_req_t *r) { return queue_job(r, do_copy); }
 
 static esp_err_t h_del(httpd_req_t *r)
 {
@@ -496,6 +581,42 @@ static esp_err_t h_del(httpd_req_t *r)
     if (S_ISDIR(st.st_mode) ? rmdir(full) != 0 : unlink(full) != 0)
         return send_json_err(r, "409 Conflict", S_ISDIR(st.st_mode) ? "Only empty folders can be deleted. Delete what is inside first." : "Could not delete it.");
     st_set("DELETED", f, 0, 0, 0);
+    httpd_resp_set_type(r, "application/json");
+    return httpd_resp_sendstr(r, "{\"ok\":1}");
+}
+
+/* Move or rename a file or folder (player megiver 2026-12-24). f = from, t = to (any folder on the card),
+ * o = 1 replaces a FILE already at t. A folder never goes into itself. */
+static esp_err_t h_move(httpd_req_t *r)
+{
+    if (!authed(r)) return deny(r);
+    char f[256], t[256], o[4], full[300], to[300], tmp[310];
+    if (!qarg(r, "f", f, sizeof f) || !path_ok(f) || !strcmp(f, "/") || !qarg(r, "t", t, sizeof t) || !path_ok(t) || !strcmp(t, "/"))
+        return send_json_err(r, "400 Bad Request", "Not a valid name.");
+    const bool over = qarg(r, "o", o, sizeof o) && o[0] == '1';
+    full_path(full, sizeof full, f);
+    full_path(to, sizeof to, t);
+    const size_t fl = strlen(full);
+    if (!strncasecmp(to, full, fl) && to[fl] == '/') return send_json_err(r, "400 Bad Request", "A folder cannot go inside itself.");
+    struct stat st, st2;
+    if (stat(full, &st) != 0) return send_json_err(r, "404 Not Found", "It is not there any more.");
+    if (!strcmp(full, to)) { httpd_resp_set_type(r, "application/json"); return httpd_resp_sendstr(r, "{\"ok\":1}"); }
+    const bool same = !strcasecmp(full, to);        /* only upper/lower case changes: the SD card sees one name */
+    if (!same && stat(to, &st2) == 0) {
+        if (S_ISDIR(st2.st_mode) || S_ISDIR(st.st_mode) || !over) return send_json_err(r, "409 Conflict", "That name is already used there.");
+        if (unlink(to) != 0) return send_json_err(r, "500 Internal Server Error", "Could not replace the file that is there.");
+    }
+    bool ok;
+    if (same) {                                     /* via a temporary name */
+        snprintf(tmp, sizeof tmp, "%s.mv~", full);
+        ok = rename(full, tmp) == 0;
+        if (ok && rename(tmp, to) != 0) { rename(tmp, full); ok = false; }
+    } else ok = rename(full, to) == 0;
+    if (!ok) return send_json_err(r, "500 Internal Server Error", "Could not move it (is the name allowed on the SD card?).");
+    const char *fs = strrchr(f, '/'), *ts = strrchr(t, '/');
+    const bool ren = (fs - f) == (ts - t) && !strncmp(f, t, (size_t)(fs - f));   /* same folder */
+    st_set(ren ? "RENAMED" : "MOVED", t, 0, 0, 0);
+    ESP_LOGI(TAG, "%s a %s", ren ? "Renamed" : "Moved", S_ISDIR(st.st_mode) ? "folder" : "file");
     httpd_resp_set_type(r, "application/json");
     return httpd_resp_sendstr(r, "{\"ok\":1}");
 }
@@ -631,6 +752,8 @@ esp_err_t file_server_start(const char *code)
         { .uri = "/api/put", .method = HTTP_POST, .handler = h_put },
         { .uri = "/api/del", .method = HTTP_POST, .handler = h_del },
         { .uri = "/api/mkdir", .method = HTTP_POST, .handler = h_mkdir },
+        { .uri = "/api/move", .method = HTTP_POST, .handler = h_move },
+        { .uri = "/api/copy", .method = HTTP_POST, .handler = h_copy },
         { .uri = "/p2.woff2", .method = HTTP_GET, .handler = h_font },
     };
     for (size_t i = 0; i < sizeof U / sizeof U[0]; i++) httpd_register_uri_handler(s_srv, &U[i]);

@@ -149,6 +149,9 @@ TamaNest creates these folders the first time it starts with the card. An option
 
 - **WI-FI TRANSFER**: open the card in any web browser on the same Wi-Fi (phone, tablet or computer). Scan the QR
   code on TamaNest's screen, or type the address and code it shows.
+  Tick files or folders to rename, move or copy them: MOVE or COPY, open the folder they should go to, then
+  PASTE HERE. (Folders can be moved but not copied. A game keeps its save under its file name, so if you rename a
+  ROM, rename its files in saves/ too.)
 - **USB DRIVE**: the card shows up as a drive on your computer (Mac, Windows, Linux, Android with USB-OTG). Eject the
   drive, then press C.
 
@@ -242,7 +245,7 @@ example the Digimon can have their buttons on the side and the Tamagotchis at th
 | **DLC** | Put download files (items, food, games, destinations - also community patches, which arrive as destinations; locations for Meets/On/Some, two at a time) in the game's folder in `dlc/` (subfolders are fine), then quick menu > DLC > ADD FROM SD, which shows a picture of each item (B opens a page with a big picture; A there shows the next one). Works for iD, iD L, P's, 4U, 4U+ and Meets/On/Some. Files whose check number does not match (often fan-made) show a **!** and can be added anyway. |
 | **Tone** | Quick menu > GAME > TONE, for each game: ENHANCED (brighter, the default), FILTERED (softer), ORIGINAL (a plain buzzer tone; on Meets/On a match for the real toy's buzzer) or, for colour games, PIEZO (the Meets/On buzzer sound). |
 | **Date and time** | Set it by hand, or once from the internet with your time zone. It is never changed automatically. 12 or 24 hour clock (SETTINGS > DATE/TIME > CLOCK). |
-| **Wi-Fi transfer** | FILE TRANSFER > WI-FI TRANSFER: upload, download and delete files on the SD card from any web browser on the same Wi-Fi, no app needed. A new access code every time; it only runs while the screen is open. |
+| **Wi-Fi transfer** | FILE TRANSFER > WI-FI TRANSFER: upload, download, delete, rename, move and copy files on the SD card from any web browser on the same Wi-Fi, no app needed. A new access code every time; it only runs while the screen is open. |
 | **USB DRIVE** | FILE TRANSFER > USB DRIVE: the SD card appears on your computer (Mac, Windows, Linux, Android with USB-OTG), no card reader needed. It can also show a card TamaNest cannot read (e.g. exFAT) so you can reformat it as FAT32. |
 | **Battery friendly** | The device sleeps while the ROM sleeps (about 0.7 % per hour for the colour toys on the AMOLED 2.16; the On and Meets sleep too, in short naps between bursts of game time); the TamaNest menus sleep after 1 minute of inactivity. |
 | **Updates** | SETTINGS > UPDATE > **CHECK ONLINE** over Wi-Fi (pick your network and type the password on the touch screen (AMOLED 2.16) or with the buttons, set it up from your phone with SET UP BY PHONE, or put `ssid=` / `password=` lines in `wifi.txt` on the SD card - TamaNest saves them and removes the password from the file so that your network information is never left exposed); or copy `tamanest.bin` to `update/` and choose SETTINGS > UPDATE > SD CARD; or use the installer page. Wi-Fi is only on while checking or downloading. |
