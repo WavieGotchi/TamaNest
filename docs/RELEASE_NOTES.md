@@ -1,3 +1,27 @@
+# TamaNest 1.17.0
+
+## New
+
+- **BUTTONS for each game:** quick menu > GAME > BUTTONS changes where the buttons are for that game only, and
+  TamaNest remembers it. For example the Digimon can have their buttons on the side and the Tamagotchis at the bottom.
+  SETTINGS > BUTTONS is still used in the menus and for games without their own.
+- **GAME SPEED is remembered for each game** and comes back the next time you start it.
+- **Custom shells for every game, classics too.** `skins/CUSTOM SHELLS/` now has a folder for each game list
+  (COLOUR TMGC, COLOUR DIGIMON, CLASSIC TMGC, CLASSIC DIGIMON, CLASSIC OTHER), and quick menu > SHELL > CUSTOM
+  SHELLS lists them with the game's own list first. NONE takes the picture away. Your existing shells are moved
+  over by themselves the first time TamaNest starts: the old `skins/TMGC COLOUR SHELLS/` folder, and shell pictures
+  inside skin folders (`skins/DIGIMON V1/shell.png` becomes `CUSTOM SHELLS/CLASSIC DIGIMON/DIGIMON V1.png`). Games
+  that used them keep them, so nothing changes on screen.
+- **Classic skins in parts:** for a classic toy with a skin, quick menu > SHELL has SKIN SHELL, SKIN SCREEN and SKIN
+  ICONS, so each game can use only the parts you want (for example the skin's screen with a custom shell).
+- **Your own menu colours:** SETTINGS > MENUS > THEME > CUSTOM lets you pick the four menu colours (CUSTOM COLOURS).
+  SAVE TO SD CARD adds them to `themes.txt` on the SD card so you can share them, and themes in that file show up in
+  the THEME list. See Menu themes in the README for the format.
+- **DARK MODE BLACK:** a pure black menu background (looks great on the AMOLED).
+- **WI-FI TRANSFER:** rename, move and copy files. Tick them, press MOVE or COPY, open the folder they should go to,
+  then PASTE HERE.
+- **DLC:** on an item's big picture, A shows the next one.
+
 # TamaNest 1.16.2
 
 **Thank you, Rurounik,** for the battery and speed work in this update.
