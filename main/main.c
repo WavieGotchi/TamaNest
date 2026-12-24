@@ -349,6 +349,13 @@ static bool s_game_restored;                       /* the running game came from
  * one-handed play added 2026-12-05 after a player's request). NVS settings/flip keeps the old 0 = top, 1 = bottom. */
 enum { OR_TOP, OR_BOTTOM, OR_LEFT, OR_RIGHT };
 static int s_flip = OR_BOTTOM;
+/* (2026-12-24, Discord) BUTTONS per game: SETTINGS > BUTTONS is the main setting (s_flip_sys, NVS "flip"); BUTTONS in a
+ * game's quick menu (GAME) is remembered for that game only (NVS "bo<fnv of the file name>", not stored when it equals
+ * the main setting). s_flip is what is in use now: the game's while it runs, the main one in the menus. */
+static int s_flip_sys = OR_BOTTOM;
+static char s_orient_file[64];                     /* the running game ("" = menus: BUTTONS changes the main setting) */
+static void game_orient_begin(const char *filename);
+static void game_orient_end(void);
 /* raw key bits (A = GPIO left key with the buttons on top) -> A B C in reading order: left to right, or top to bottom
  * on a side. Buttons at the bottom or on the left: the left key with the buttons on top is now on the far end. */
 static inline uint8_t key_orient(uint8_t raw)
@@ -8356,6 +8363,7 @@ static void cls_emu_task(void *arg)
 static bool cls_start(const char *path, const char *filename, const ClsInfo *ci)
 {
     snprintf(s_loading_name, sizeof s_loading_name, "%s", ci->name);
+    game_orient_begin(filename);                   /* (its own BUTTONS before the loading screen; the menus undo it) */
     s_pet_classic = true; load_pet_prepare(filename); s_pet_classic = false;   /* the pet on the loading screen (2026-12-15: classics too) */
     loading_begin();
     s_cls_rom = heap_caps_malloc(ci->size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
@@ -8496,6 +8504,7 @@ static void cls_restart(void)                      /* RESTART ROM: the toy's res
 static void dmc_session(const char *filename);
 static bool game_start(const char *filename)
 {
+    game_orient_begin(filename);                   /* (its own BUTTONS before the loading screen; the menus undo it) */
     /* The GPCE4 session owns its entire task and display lifecycle. */
     if (rom_info(filename)->family == 4) { play_add(filename, 1); dmc_session(filename); return false; }   /* (MOST PLAYED counts it here: no game_loop) */
     if (rom_info(filename)->family == 3) return t18_start(filename);   /* Meets / On */
@@ -10419,6 +10428,7 @@ static void brightness_load_apply(void)
             theme_apply();
         }
         if (nvs_get_i32(nvs, "flip", &v) == ESP_OK && v >= 0 && v <= 3) s_flip = (int)v;
+        s_flip_sys = s_flip;
         /* (2026-12-11, owner: DISPLAY and TIMING removed - every game uses SMOOTH, pictures at most 60 a second; the old
          * NVS keys drawmode / disp_hz are ignored) */
         if (nvs_get_i32(nvs, "pix_strength", &v) == ESP_OK && v >= 1 && v <= 3) s_filter_strength = (int)v;
@@ -11871,6 +11881,7 @@ static void classic_menu(int grp)
         if (roms[g].dir[0]) snprintf(path, sizeof path, "/sdcard/roms/%s/%s", roms[g].dir, roms[g].file);
         else snprintf(path, sizeof path, "/sdcard/roms/%s", roms[g].file);
         if (cls_start(path, roms[g].file, roms[g].ci)) { game_loop(); if (s_low_exit) low_battery_screen(); game_broken_screen(); }
+        game_orient_end();
         pet_cache_forget(roms[g].file);           /* (its picture and age may have changed) */
     }
 }
@@ -12074,6 +12085,10 @@ static void audio_pick(void)
 }
 
 
+static void orient_key(char *k, size_t n, const char *filename)
+{
+    snprintf(k, n, "bo%08lx", (unsigned long)rs_fnv((const uint8_t *)filename, strlen(filename)));
+}
 static void flip_toggle(void)                     /* BUTTONS: top -> right -> bottom -> left -> top (a quarter turn each) */
 {
     static const int NEXT[4] = { OR_RIGHT, OR_LEFT, OR_TOP, OR_BOTTOM };
@@ -12081,10 +12096,34 @@ static void flip_toggle(void)                     /* BUTTONS: top -> right -> bo
     orient_apply();
     nvs_handle_t nvs;
     if (nvs_open("settings", NVS_READWRITE, &nvs) == ESP_OK) {
-        nvs_set_i32(nvs, "flip", s_flip);
+        if (s_orient_file[0]) {                    /* in a game: for this game only */
+            char k[16]; orient_key(k, sizeof k, s_orient_file);
+            if (s_flip == s_flip_sys) nvs_erase_key(nvs, k); else nvs_set_i32(nvs, k, s_flip);
+            ESP_LOGI(TAG, "BUTTONS for %s: %s", s_orient_file, ORIENT_NAME[s_flip]);
+        } else {
+            s_flip_sys = s_flip;
+            nvs_set_i32(nvs, "flip", s_flip);
+        }
         nvs_commit(nvs);
         nvs_close(nvs);
     }
+}
+static void game_orient_begin(const char *filename)   /* a game starts: its own BUTTONS, if it has one */
+{
+    snprintf(s_orient_file, sizeof s_orient_file, "%s", filename);
+    int want = s_flip_sys;
+    char k[16]; orient_key(k, sizeof k, filename);
+    nvs_handle_t nvs; int32_t v;
+    if (nvs_open("settings", NVS_READONLY, &nvs) == ESP_OK) {
+        if (nvs_get_i32(nvs, k, &v) == ESP_OK && v >= 0 && v <= 3) want = (int)v;
+        nvs_close(nvs);
+    }
+    if (want != s_flip) { s_flip = want; orient_apply(); }
+}
+static void game_orient_end(void)                  /* back in the menus: the main BUTTONS setting */
+{
+    s_orient_file[0] = 0;
+    if (s_flip != s_flip_sys) { s_flip = s_flip_sys; orient_apply(); }
 }
 
 static void colour_step(void)                     /* 100, 90, ... 50, then back to 100 */
@@ -13210,7 +13249,9 @@ static void dlc_pic_fn(int idx)
 /* ITEM PAGE (2026-12-18, owner's pick): B on a DLC file shows its picture large (a 128 x 72 wallpaper fills most of
  * the width) with its name, category and state; B adds it (when it can be added), C goes back. */
 #define DLC_BIG 128
-__attribute__((noinline)) static bool dlc_item_page(const DlcDevice *d, const char *dir, const DlcEnt *e, const char *title)
+/* returns 0 back (C), 1 add (B), 2 next file (A; 2026-12-24, Discord: browse the big pictures without going back to
+ * the list each time). more: there is another file in the folder to go to. */
+__attribute__((noinline)) static int dlc_item_page(const DlcDevice *d, const char *dir, const DlcEnt *e, const char *title, bool more)
 {
     char path[200]; snprintf(path, sizeof path, "%s/%s", dir, e->fname);
     uint16_t *px = heap_caps_malloc((size_t)DLC_BIG * DLC_BIG * 2, MALLOC_CAP_SPIRAM);
@@ -13231,7 +13272,7 @@ __attribute__((noinline)) static bool dlc_item_page(const DlcDevice *d, const ch
     const int nw = (int)strlen(e->name) * 8, over = nw > VL - 16 ? nw - (VL - 16) : 0;
     s_marq_t0 = esp_timer_get_time();
     int drawn = -1;
-    bool add = false;
+    int act = 0;
     while (1) {
         const int off = over ? marq_offset(over) : 0;
         if (off != drawn) {
@@ -13250,18 +13291,20 @@ __attribute__((noinline)) static bool dlc_item_page(const DlcDevice *d, const ch
             else vlcd_text_center(100, e->name, 2);
             vlcd_text_small_center(111, l1, 2);
             if (l2[0]) vlcd_text_small_center(120, l2, 1);
-            vlcd_text_center(134, can ? "B:ADD  C:BACK" : "C:BACK", 1);
+            if (more) vlcd_text_small_center(136, can ? "A:NEXT  B:ADD  C:BACK" : "A:NEXT  C:BACK", 1);
+            else vlcd_text_center(134, can ? "B:ADD  C:BACK" : "C:BACK", 1);
             vlcd_clock(); vlcd_battery(); vlcd_present();
         }
         const uint8_t dn = keys_poll();
         if (dn & 4) break;
-        if (dn & 2) { add = can; break; }
+        if ((dn & 1) && more) { act = 2; break; }
+        if (dn & 2) { act = can ? 1 : 0; break; }
         if (s_power_req) break;                    /* (LCD 1.54: PWR held to switch off) */
         vTaskDelay(pdMS_TO_TICKS(10));
     }
     vlcd_clear(0);                                 /* (the picture's buffer goes now) */
     free(px);
-    return add;
+    return act;
 }
 /* (2026-12-23, Discord: files 5 folders deep restarted TamaNest) each folder level opens the next by calling itself, on
  * the menu task's 8 KB stack, so everything per level stays small: the helpers above are kept out of line and the
@@ -13334,6 +13377,15 @@ static bool dlc_browse(const DlcDevice *d, const char *dir, const char *title)  
             continue;
         }
         DlcEnt *e = &ents[r - first];
+        if (!e->dir && with_pics) {                    /* (2026-12-18) the item page first: B there adds it, A shows the next file */
+            int idx = r - first, act;
+            while ((act = dlc_item_page(d, dir, &ents[idx], title, nfiles > 1)) == 2) {
+                do idx = (idx + 1) % n; while (ents[idx].dir);   /* (the next file; after the last, the first) */
+            }
+            sel = idx + first;                         /* (back in the list on the last one looked at) */
+            e = &ents[idx];
+            if (act != 1) continue;
+        }
         if (e->dir) {
             if (s_dlc_depth >= DLC_MAX_DEPTH) { dlc_message("TOO MANY FOLDERS DEEP.", "MOVE THESE FILES UP A FOLDER."); continue; }
             char *sub = heap_caps_malloc(192 + 24, MALLOC_CAP_SPIRAM);
@@ -13350,9 +13402,6 @@ static bool dlc_browse(const DlcDevice *d, const char *dir, const char *title)  
             continue;
         }
         const DlcKind *k = dlc_kind(d, e->kind);
-        if (with_pics) {                               /* (2026-12-18) the item page first: B there adds it */
-            if (!dlc_item_page(d, dir, e, title)) continue;
-        }
         if (e->state == DS_NEW) {
             if (e->odd && !dlc_ask_odd()) continue;
             int x = dlc_install_ent(d, dir, e);
@@ -14514,8 +14563,9 @@ static bool game_menu(void)      /* true: close the quick menu too (BUMP) */
 {
     int sel = 0;
     while (1) {
-        char au[24], gs[24], fm[24], bl[24], ck[24], v[12];
+        char au[24], gs[24], fm[24], bl[24], ck[24], bu[24], v[12];
         list_item(au, sizeof au, IC_AUDIO " TONE", audio_name(s_audio_mode));
+        list_item(bu, sizeof bu, IC_ORIENT " BUTTONS", ORIENT_NAME[s_flip]);   /* (2026-12-24: back in the quick menu, per game) */
         if (s_time_warp >= GAME_SPEED_MAX) snprintf(v, sizeof v, "MAX"); else snprintf(v, sizeof v, "X%d", s_time_warp);
         list_item(gs, sizeof gs, IC_SPEED " GAME SPEED", v);
         if (s_cls) {
@@ -14525,13 +14575,14 @@ static bool game_menu(void)      /* true: close the quick menu too (BUMP) */
         } else list_item(fm, sizeof fm, IC_FAST " FAST MENUS", (s_mix_audio?mix_fast:s_fast_menus) ? "ON" : "OFF");
         list_item(bl, sizeof bl, IC_HEART " BUMP LIMIT", s_bump_free ? "OFF" : "ON");
         list_item(ck, sizeof ck, IC_CLOCK " CLOCK SYNC", s_clock_sync ? "ON" : "OFF");
-        enum { G_AUDIO, G_SPEED, G_FAST, G_BUMP, G_CLOCK };
-        const char *items[6]; int ids[6], n = 0;
+        enum { G_AUDIO, G_SPEED, G_FAST, G_BUMP, G_CLOCK, G_BUTTONS };
+        const char *items[7]; int ids[7], n = 0;
         items[n] = gs; ids[n++] = G_SPEED;             /* (2026-12-21: BUMP moved to the quick menu's actions) */
         items[n] = ck; ids[n++] = G_CLOCK;
         items[n] = au; ids[n++] = G_AUDIO;
         if (s_t18 || s_cls || s_mix_audio) { items[n] = fm; ids[n++] = G_FAST; }   /* (FAST MENUS: Meets/On, M!X; SCREEN OFF: classics) */
         if (s_cls && cls_friends_link()) { items[n] = bl; ids[n++] = G_BUMP; }
+        items[n] = bu; ids[n++] = G_BUTTONS;
         int r = run_list(IC_EXTRAS " GAME", items, n, sel);
         if (r < 0) return false;
         sel = r;
@@ -14540,6 +14591,7 @@ static bool game_menu(void)      /* true: close the quick menu too (BUMP) */
         case G_SPEED: s_time_warp = s_time_warp >= GAME_SPEED_MAX ? 1 : s_time_warp >= 8 ? GAME_SPEED_MAX : s_time_warp * 2; break;   /* x1 x2 x4 x8 MAX: also ages the pet */
         case G_FAST: if (s_cls) cls_off_step(); else fast_menus_toggle(); break;
         case G_CLOCK: clock_sync_toggle(); break;
+        case G_BUTTONS: flip_toggle(); break;
         default: bump_limit_toggle(); break;
         }
     }
@@ -16713,6 +16765,7 @@ static void ui_task(void *arg)
                 if (rom_unsupported_msg(s_rom_file[kind[r]])) continue;
                 rom_speed_notice(s_rom_file[kind[r]]);
                 if (game_start(s_rom_file[kind[r]])) { game_loop(); if (s_low_exit) low_battery_screen(); game_broken_screen(); }
+                game_orient_end();
                 pet_cache_forget(s_rom_file[kind[r]]);
                 continue;
             }
@@ -16736,6 +16789,7 @@ static void ui_task(void *arg)
                 if (rom_unsupported_msg(s_rom_file[sk[q]])) continue;
                 rom_speed_notice(s_rom_file[sk[q]]);
                 if (game_start(s_rom_file[sk[q]])) { game_loop(); if (s_low_exit) low_battery_screen(); game_broken_screen(); }
+                game_orient_end();
                 pet_cache_forget(s_rom_file[sk[q]]);
                 rom_pets_load(rpic, rtime, cdigi);
             }
