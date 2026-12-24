@@ -501,25 +501,32 @@ static int s_theme;                                /* 0..THEME_N-1 the themes ab
 static int s_theme_dark;                           /* DARK MODE (2026-12-18, Discord request): 1 light text on a dark background, 2 BLACK (2026-12-24: pure black, for AMOLED) */
 static uint16_t s_theme_cust[4];                   /* CUSTOM theme (2026-12-24, Discord): background, faded text, text, highlight (NVS "themecust") */
 static bool s_theme_cust_set;
+/* SHARED themes (2026-12-24, owner): SD:/themes.txt, one per line "NAME = #background, #faded text, #text, #highlight"
+ * (like shells.txt). The one in use is kept in NVS (name "SD:NAME" + blob "themeshare") so it needs no card at start-up. */
+#define THEME_SH (THEME_N + 1)
+static uint16_t s_theme_sh[4];
+static char s_theme_sh_n[12];
 static uint16_t PAL_GRID[4];
 static void theme_apply(void)
 {
-    if (s_theme < 0 || s_theme > THEME_N) s_theme = 0;
+    if (s_theme < 0 || s_theme > THEME_SH) s_theme = 0;
     uint16_t cust[7];
-    if (s_theme == THEME_N) {                      /* CUSTOM: four tones chosen; the rest made from them as the built-in themes are */
-        if (!s_theme_cust_set) memcpy(s_theme_cust, THEMES[0].c, sizeof s_theme_cust);
-        memcpy(cust, s_theme_cust, sizeof s_theme_cust);
-        const uint16_t b = s_theme_cust[0], k = s_theme_cust[2];
+    if (s_theme >= THEME_N) {                      /* CUSTOM / shared: four tones chosen; the rest made from them as the built-in themes are */
+        if (s_theme == THEME_N && !s_theme_cust_set) memcpy(s_theme_cust, THEMES[0].c, sizeof s_theme_cust);
+        const uint16_t *src = s_theme == THEME_N ? s_theme_cust : s_theme_sh;
+        memcpy(cust, src, 4 * sizeof cust[0]);
+        const uint16_t b = src[0], k = src[2];
         const int R = ((b >> 11) & 31) << 3, G = ((b >> 5) & 63) << 2, B = (b & 31) << 3;
         const int r2 = ((k >> 11) & 31) << 3, g2 = ((k >> 5) & 63) << 2, b2 = (k & 31) << 3;
         cust[4] = RGB565(R + (r2 - R) * 62 / 100, G + (g2 - G) * 62 / 100, B + (b2 - B) * 62 / 100);   /* XYEAR: towards the text */
         cust[5] = RGB565(R + (255 - R) * 45 / 100, G + (255 - G) * 45 / 100, B + (255 - B) * 45 / 100);   /* XSHINE: lighter */
         cust[6] = RGB565(R * 66 / 100, G * 66 / 100, B * 66 / 100);                                      /* XSPOTSH: darker */
+        XPAL[XDKBAR - 4] = RGB565(R * 45 / 100, G * 45 / 100, B * 45 / 100);                            /* DARK menu bar on a dark theme */
     }
-    const uint16_t *t = s_theme == THEME_N ? cust : THEMES[s_theme].c;
+    const uint16_t *t = s_theme >= THEME_N ? cust : THEMES[s_theme].c;
     uint16_t c[8];
     memcpy(c, t, 7 * sizeof c[0]);
-    if (s_theme_dark) {                            /* DARK MODE: the same colour, the steps the other way round - background */
+    if (s_theme_dark && s_theme < THEME_N) {       /* (CUSTOM and shared themes: exactly the colours chosen) DARK MODE: the same colour, the steps the other way round - background */
         const int R = ((t[0] >> 11) & 31) << 3, G = ((t[0] >> 5) & 63) << 2, B = (t[0] & 31) << 3;   /* and bars dark, */
         #define DK(k)    RGB565(R * (k) / 100, G * (k) / 100, B * (k) / 100)                           /* text light */
         #define LT(k)    RGB565(R + (255 - R) * (k) / 100, G + (255 - G) * (k) / 100, B + (255 - B) * (k) / 100)
@@ -539,7 +546,16 @@ static void theme_apply(void)
     XPAL[XYEAR - 4] = c[4]; XPAL[XSHINE - 4] = c[5]; XPAL[XSPOTSH - 4] = c[6];
 }
 /* DARK MODE BLACK: pure black stays pure black on the panel (LCD COLOURS would lift it to a dark grey) */
-static inline void menu_black(uint16_t c, uint16_t *p, uint16_t *g) { if (s_theme_dark == 2 && c == 0) *p = *g = 0; }
+static inline void menu_black(uint16_t c, uint16_t *p, uint16_t *g) { if ((s_theme_dark == 2 || s_theme >= THEME_N) && c == 0) *p = *g = 0; }
+/* menus are drawn light-on-dark: DARK MODE for the built-in themes; for CUSTOM / shared ones when the background is darker than the text */
+static int menu_dark(void)
+{
+    if (s_theme < THEME_N) return s_theme_dark;
+    #define Y565(c) ((((c) >> 11) & 31) * 2 * 30 + (((c) >> 5) & 63) * 59 + ((c) & 31) * 2 * 11)
+    return Y565(PAL[0]) < Y565(PAL[2]);
+    #undef Y565
+}
+static const char *theme_name(void) { return s_theme < THEME_N ? THEMES[s_theme].n : s_theme == THEME_N ? "CUSTOM" : s_theme_sh_n; }
 
 /* ------------------------------------------------------------------------------------------------ */
 /* State                                                                                             */
@@ -1781,11 +1797,11 @@ static int vlcd_time12(int x, int y, int hour, int minute, uint8_t c)
 static void vlcd_clock(void);
 /* Top bar of the launcher screens (clock + battery), owner testing 2026-11-22: a band behind it. */
 /* (DARK theme: the DARK bar is darker than the background with light text, not a light band) */
-static inline uint8_t topbar_ink(void) { return ((s_menu_bar == 2 && !s_theme_dark) || s_menu_bar == 4) ? 0 : 2; }
+static inline uint8_t topbar_ink(void) { return ((s_menu_bar == 2 && !menu_dark()) || s_menu_bar == 4) ? 0 : 2; }
 static void vlcd_topbar(void)
 {
     if (s_menu_bar == 1 || s_menu_bar == 3) vlcd_rect(0, 0, VL, 16, 3);
-    else if (s_menu_bar == 2) vlcd_rect(0, 0, VL, 16, s_theme_dark ? XDKBAR : 2);
+    else if (s_menu_bar == 2) vlcd_rect(0, 0, VL, 16, menu_dark() ? XDKBAR : 2);
     else if (s_menu_bar == 4) vlcd_rect(0, 0, VL, 16, 1);
     if (s_menu_bar == 3 || s_menu_bar == 5) vlcd_rect(0, 16, VL, 1, 2);
 }
@@ -2662,6 +2678,7 @@ static void game_display_begin(void)
     if (wg_disp.active) ESP_LOGI(TAG,"WG22 | first frame on internal strips | double=%u",(unsigned)(s_strip2!=NULL));
 #endif
     panel_fill_black(0, 0, SCR_W, SCR_H);
+    if (s_boot_dark) { s_boot_dark = false; bsp_display_brightness_set(s_brightness); }   /* (after a turn: orient_turn) */
     bezel_draw();
     if (s_emu && !s_t18) s_r02_frame_valid = false;
     s_lcd_off_shown = false;
@@ -4128,7 +4145,7 @@ static void egg_draw(int which, int fill, int xc, int by)
     static const uint8_t COL[7] = { 0, 0, 1, 2, 3, XSHINE, XSPOTSH };   /* see loading_eggs.h */
     /* (DARK theme: a light egg - body in the text colour, mid spots, near-black outline, white shine) */
     static const uint8_t COLD[7] = { 0, 2, 1, XDKBAR, XSHINE, XW, XSPOTSH };
-    const uint8_t *cm = s_theme_dark ? COLD : COL;
+    const uint8_t *cm = menu_dark() ? COLD : COL;
     for (int r = 0; r < EGG_N; r++)
         for (int c = 0; c < EGG_N; c++)
             if (f[r][c]) vlcd_rect(ex + c, ey + r, 1, 1, cm[f[r][c]]);
@@ -5737,7 +5754,7 @@ static void pet_face_main(PetPic *p, PetPic **fr, int n, uint16_t hints)
 static bool s_pet_classic;                         /* the pictures being loaded belong to a classic toy */
 static void pet_dark_recolour(PetPic *p)
 {
-    if (!p || !s_pet_classic || !s_theme_dark) return;
+    if (!p || !s_pet_classic || !menu_dark()) return;
     const int br = (PAL[0] >> 11) << 3, bg = ((PAL[0] >> 5) & 63) << 2, bb = (PAL[0] & 31) << 3;
     const int ir = (PAL[2] >> 11) << 3, ig = ((PAL[2] >> 5) & 63) << 2, ib = (PAL[2] & 31) << 3;
     for (int i = 0; i < p->w * p->h; i++) {
@@ -9088,6 +9105,7 @@ static void cls_off_step(void)
 /* BUMP LIMIT (Friends, Rurounik's Friends V8): ON = the game's own daily limit on bumps, OFF = no limit (a byte
  * in the core's working copy of the game's code; never the ROM file or a save). Settings key "bumpfree". */
 static bool emu_call(void (*job)(void *), void *arg);
+static bool emu_call_here(void (*fn)(void *), void *arg);
 static void bump_free_job(void *a) { (void)a; cls_friends_unlimited(s_bump_free); }
 static void bump_limit_toggle(void)
 {
@@ -10086,7 +10104,7 @@ static void pet_stamps(const char *file, uint32_t st[6])   /* size and date of t
         for (int i = 0; i < s_sst_n; i++) if (s_sst[i].h == h) { st[2 * k] = s_sst[i].size; st[2 * k + 1] = s_sst[i].when; break; }
     }
 }
-static uint32_t pet_look(void) { return s_pet_classic && s_theme_dark ? (uint32_t)PAL[0] | (uint32_t)PAL[2] << 16 : 0; }
+static uint32_t pet_look(void) { return s_pet_classic && menu_dark() ? (uint32_t)PAL[0] | (uint32_t)PAL[2] << 16 : 0; }
 static void pet_cache_load(void)                   /* the entries kept on the card, not yet checked */
 {
     s_pe_loaded = true;
@@ -10450,6 +10468,17 @@ static const char *const ORIENT_NAME[4] = { "TOP", "BOTTOM", "LEFT", "RIGHT" };
 /* Turn the picture so it is upright with the keys where s_flip says. ROTATE_270 is the normal way up (keys on top),
  * ROTATE_90 the half turn; ROTATE_0 / ROTATE_180 are the quarter turns (MADCTL on the 2.16, the ST7789's own
  * turn on the 1.54). */
+/* (2026-12-24, owner: leaving a game with its own BUTTONS, the picture broke into quarters as it turned) turning the
+ * panel's scan direction re-reads its memory in the new order: dark while it turns, lit again by the next frame
+ * (vlcd_present / game_display_begin, the s_boot_dark rule). */
+static void orient_apply(void);
+static void orient_turn(void)
+{
+    bsp_display_brightness_set(0);
+    vTaskDelay(pdMS_TO_TICKS(30));
+    s_boot_dark = true;
+    orient_apply();
+}
 static void orient_apply(void)
 {
     static const bsp_display_rotation_t ROT[4] = { BSP_DISPLAY_ROTATE_270, BSP_DISPLAY_ROTATE_90,
@@ -10477,6 +10506,10 @@ static void brightness_load_apply(void)
             if (nvs_get_str(nvs, "themename", tn, &tl) == ESP_OK) {
                 for (int i = 0; i < THEME_N; i++) if (!strcmp(THEMES[i].n, tn)) s_theme = i;
                 if (!strcmp(tn, "CUSTOM") && s_theme_cust_set) s_theme = THEME_N;
+                size_t sl = sizeof s_theme_sh;
+                if (!strncmp(tn, "SD:", 3) && nvs_get_blob(nvs, "themeshare", s_theme_sh, &sl) == ESP_OK && sl == sizeof s_theme_sh) {
+                    snprintf(s_theme_sh_n, sizeof s_theme_sh_n, "%s", tn + 3); s_theme = THEME_SH;
+                }
                 if (!strcmp(tn, "DARK")) { s_theme_dark = 1; s_theme = THEME_N - 1; }   /* (a 2026-12-18 test build's DARK theme) */
             }
             theme_apply();
@@ -11406,7 +11439,7 @@ static void skin_part_toggle(uint8_t bit)
         if (s_skin_off) nvs_set_i32(nvs, k, s_skin_off); else nvs_erase_key(nvs, k);
         nvs_commit(nvs); nvs_close(nvs);
     }
-    emu_call(dev_skin_job, NULL);                  /* (the screen / icons pictures again, between emulator steps) */
+    emu_call_here(dev_skin_job, NULL);             /* (the screen / icons pictures again, the emulator waiting) */
     skin_shell_prepare(s_game_file, 2);
     shell_load(s_game_file);
     ESP_LOGI(TAG, "Skin parts for %s: shell %s, screen %s, icons %s", s_game_file, s_skin_off & 1 ? "off" : "on",
@@ -11498,7 +11531,7 @@ static int cpal_swatch_pick(const char *what, uint16_t cur)
         if (d < best) { best = d; k = i; }
     }
     int64_t held_t = 0, last_rep = 0;
-    bool redraw = true;
+    bool redraw = true, c_held = false, c_used = false;
     while (1) {
         if (redraw) {
             redraw = false;
@@ -11515,10 +11548,15 @@ static int cpal_swatch_pick(const char *what, uint16_t cur)
         }
         uint8_t down = keys_poll();
         const int64_t now = esp_timer_get_time();
-        if (down & 4) return -1;
-        if (down & 2) return k;
-        if (down & 1) { k = (k + 1) % 64; held_t = now; last_rep = now; redraw = true; }
-        else if (held_t && (s_keys & 1) && now - held_t > 400000 && now - last_rep > 90000) { k = (k + 1) % 64; last_rep = now; redraw = true; }
+        /* (2026-12-24, owner) C held + A = back one, as in the lists; C alone = back when let go */
+        if (down & 4) { c_held = true; c_used = false; }
+        const bool up = c_held && (s_keys & 4);
+        if (up && (s_keys & 1)) c_used = true;
+        if (c_held && !(s_keys & 4)) { c_held = false; if (!c_used) return -1; }
+        if ((down & 2) && !up) return k;
+        const int step = up ? 63 : 1;
+        if (down & 1) { k = (k + step) % 64; held_t = now; last_rep = now; redraw = true; }
+        else if (held_t && (s_keys & 1) && now - held_t > 400000 && now - last_rep > 90000) { k = (k + step) % 64; last_rep = now; redraw = true; }
         else if (!(s_keys & 1)) held_t = 0;
         vTaskDelay(pdMS_TO_TICKS(10));
     }
@@ -11925,6 +11963,7 @@ static int cls_scan_cached(bool fresh)
 }
 /* (owner 2026-12-22) how many games each home menu item has: COLOUR TMGC, CLASSIC TMGC, COLOUR DIGIMON, CLASSIC DIGIMON,
  * CLASSIC OTHER. Uses the same scans as the lists (both read their SD indexes, so this is quick). */
+static void skin_shells_migrate(void);
 static void home_counts(int n[5])
 {
     memset(n, 0, 5 * sizeof n[0]);
@@ -11938,7 +11977,71 @@ static void home_counts(int n[5])
     const int c = cls_scan_cached(true);
     const ClsRom *roms = s_cls_cache;
     for (int i = 0; i < c; i++) { const int g = cls_group(roms[i].ci); n[g == 0 ? 1 : g == 1 ? 3 : 4]++; }
+    skin_shells_migrate();
     ESP_LOGI(TAG, "Home menu: games per item %d %d %d %d %d (%lld ms)", n[0], n[1], n[2], n[3], n[4],
+             (long long)((esp_timer_get_time() - t0) / 1000));
+}
+/* (2026-12-24, owner) once: shell pictures inside skin folders (skins/<game>/shell.png, the BrickEmuPy layout) move into
+ * skins/CUSTOM SHELLS/<game list>/, named after their skin folder ("DIGIMON V1.png"), and every game that used one gets
+ * it as its custom shell - so nothing changes on screen, and the shells show up in CUSTOM SHELLS for any game. A skin
+ * folder used by several games (skins/PS) moves once; all of them get it. Newer skins keep working the old way. */
+static void skin_shells_migrate(void)
+{
+    nvs_handle_t nvs;
+    int32_t done = 0;
+    if (nvs_open("settings", NVS_READONLY, &nvs) == ESP_OK) { nvs_get_i32(nvs, "shmig", &done); nvs_close(nvs); }
+    if (done || !s_sd_ok) return;
+    const int64_t t0 = esp_timer_get_time();
+    char saved_name[sizeof s_loading_name]; snprintf(saved_name, sizeof saved_name, "%s", s_loading_name);
+    struct { uint32_t dir; char rel[112]; } moved[24];
+    int nm = 0, nmoved = 0, ngames = 0;
+    const int nc = s_cls_cache_n > 0 ? s_cls_cache_n : 0;
+    for (int i = 0; i < s_rom_count + nc; i++) {
+        const char *file; int grp;
+        if (i < s_rom_count) {
+            file = s_rom_file[i];
+            const RomModel b = rom_base(file);
+            grp = (b == M_DMC || b == M_PENC) ? 1 : 0;
+            rom_display_name(file, s_loading_name, sizeof s_loading_name);
+        } else {
+            const ClsRom *c = &s_cls_cache[i - s_rom_count];
+            file = c->file;
+            const int g = cls_group(c->ci);
+            grp = g == 1 ? 3 : g == 2 ? 4 : 2;
+            snprintf(s_loading_name, sizeof s_loading_name, "%s", c->ci->name);
+        }
+        char dir[96], src[128];
+        if (!skin_dir(file, dir, sizeof dir)) continue;
+        const uint32_t dk = rs_fnv((const uint8_t *)dir, strlen(dir));
+        const char *rel = NULL;
+        for (int k = 0; k < nm; k++) if (moved[k].dir == dk) rel = moved[k].rel;
+        if (!rel && nm < 24 && skin_file(dir, "shell", src, sizeof src)) {
+            const char *base = strrchr(dir, '/') + 1, *ext = strrchr(src, '.');
+            char r[112], to[176];
+            struct stat st;
+            for (int v = 1; v < 10; v++) {
+                if (v == 1) snprintf(r, sizeof r, "%s/%s%s", SHELL_FOLDERS[grp], base, ext);
+                else snprintf(r, sizeof r, "%s/%s %d%s", SHELL_FOLDERS[grp], base, v, ext);
+                snprintf(to, sizeof to, SHELLS_ROOT "/%s", r);
+                if (stat(to, &st) != 0) break;
+            }
+            if (rename(src, to) == 0) {
+                moved[nm].dir = dk; snprintf(moved[nm].rel, sizeof moved[nm].rel, "%s", r); rel = moved[nm++].rel; nmoved++;
+                ESP_LOGI(TAG, "Custom shells: %s/shell%s moved to skins/CUSTOM SHELLS/%s", dir + 8, ext, r);
+            }
+        }
+        if (!rel) continue;
+        char k[16]; shell_file_key(k, sizeof k, file);
+        if (nvs_open("settings", NVS_READWRITE, &nvs) == ESP_OK) {
+            char cur[8]; size_t cl = sizeof cur;
+            const esp_err_t e = nvs_get_str(nvs, k, cur, &cl);
+            if (e == ESP_ERR_NVS_NOT_FOUND) { nvs_set_str(nvs, k, rel); nvs_commit(nvs); ngames++; }   /* (a game with its own choice keeps it) */
+            nvs_close(nvs);
+        }
+    }
+    snprintf(s_loading_name, sizeof s_loading_name, "%s", saved_name);
+    save_flag("shmig", 1);
+    ESP_LOGI(TAG, "Custom shells: %d skin shell(s) moved, %d game(s) set to use them (%lld ms)", nmoved, ngames,
              (long long)((esp_timer_get_time() - t0) / 1000));
 }
 static void classic_menu(int grp)
@@ -12261,7 +12364,7 @@ static void flip_toggle(void)                     /* BUTTONS: top -> right -> bo
 {
     static const int NEXT[4] = { OR_RIGHT, OR_LEFT, OR_TOP, OR_BOTTOM };
     s_flip = NEXT[s_flip];
-    orient_apply();
+    orient_turn();
     nvs_handle_t nvs;
     if (nvs_open("settings", NVS_READWRITE, &nvs) == ESP_OK) {
         if (s_orient_file[0]) {                    /* in a game: for this game only */
@@ -12286,7 +12389,7 @@ static void game_orient_begin(const char *filename)   /* a game starts: its own 
         if (nvs_get_i32(nvs, k, &v) == ESP_OK && v >= 0 && v <= 3) want = (int)v;
         nvs_close(nvs);
     }
-    if (want != s_flip) { s_flip = want; orient_apply(); }
+    if (want != s_flip) { s_flip = want; orient_turn(); }
     s_skin_off = 0;                                /* (and which parts of a classic's skin it uses) */
     skin_off_key(k, sizeof k, filename);
     if (nvs_open("settings", NVS_READONLY, &nvs) == ESP_OK) {
@@ -12297,7 +12400,7 @@ static void game_orient_begin(const char *filename)   /* a game starts: its own 
 static void game_orient_end(void)                  /* back in the menus: the main BUTTONS setting */
 {
     s_orient_file[0] = 0;
-    if (s_flip != s_flip_sys) { s_flip = s_flip_sys; orient_apply(); }
+    if (s_flip != s_flip_sys) { s_flip = s_flip_sys; orient_turn(); }
 }
 
 static void colour_step(void)                     /* 100, 90, ... 50, then back to 100 */
@@ -12970,6 +13073,24 @@ static bool emu_call(void (*fn)(void *), void *arg)     /* run fn in the emulato
     s_emu_job = NULL;
     if (!ok) ESP_LOGW(TAG, "DLC: the emulator did not answer");
     return ok;
+}
+/* (2026-12-24) like emu_call, but fn runs in the CALLING task while the emulator task waits between run chunks:
+ * for work that needs more stack than an emulator task has (reading skin pictures: the classic task has 4 KB and
+ * overflowed when SKIN SHELL was switched off). */
+static volatile bool s_emu_parked, s_emu_unpark;
+static void emu_park_job(void *a) { (void)a; s_emu_parked = true; while (!s_emu_unpark) vTaskDelay(1); }
+static bool emu_call_here(void (*fn)(void *), void *arg)
+{
+    if (!s_emu_task_alive) { fn(arg); return true; }
+    s_emu_parked = false; s_emu_unpark = false;
+    s_emu_job_done = false; s_emu_job_arg = NULL; s_emu_job = emu_park_job;
+    for (int i = 0; i < 400 && !s_emu_parked && !s_emu_job_done; i++) { if (s_emu_task_h) xTaskNotifyGive(s_emu_task_h); vTaskDelay(pdMS_TO_TICKS(10)); }
+    if (!s_emu_parked) { s_emu_unpark = true; s_emu_job = NULL; ESP_LOGW(TAG, "The emulator did not pause"); return false; }
+    fn(arg);
+    s_emu_unpark = true;
+    for (int i = 0; i < 200 && !s_emu_job_done; i++) vTaskDelay(pdMS_TO_TICKS(5));
+    s_emu_job = NULL;
+    return true;
 }
 static void game_save_now(void)                       /* a save between run chunks, like the periodic one */
 {
@@ -14510,7 +14631,7 @@ static void quick_menu_body(void)
         }
         else if (id == Q_SKIN) {                      /* reload the skin (or none): emulator paused between steps */
             s_dev_noskin = !s_dev_noskin;
-            emu_call(dev_skin_job, NULL);
+            emu_call_here(dev_skin_job, NULL);
             skin_shell_prepare(s_game_file, 2);
             shell_load(s_game_file);
         }
@@ -14562,22 +14683,93 @@ static void quick_menu_body(void)
 /* SCREEN sub-menu: saturation, LCD shader, display mode, orientation. */
 /* MENU COLOUR (2026-12-06): B puts a theme on at once (the list redraws in it), C leaves; saved when changed. */
 static void theme_cust_save(void);
+typedef struct { char n[12]; uint16_t c[4]; } ThemeF;
+#define THEME_F_MAX 16
+EXT_RAM_BSS_ATTR static ThemeF s_tf[THEME_F_MAX];
+static int hex6(const char *p, unsigned *out)          /* "RRGGBB" (an optional # before it is skipped by the caller) */
+{
+    unsigned v = 0;
+    for (int i = 0; i < 6; i++) { int c = p[i] | 32, d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1; if (d < 0) return 0; v = v << 4 | (unsigned)d; }
+    *out = v; return 1;
+}
+static int themes_read(void)                         /* SD:/themes.txt -> s_tf; returns how many */
+{
+    FILE *f = fopen("/sdcard/themes.txt", "r");
+    if (!f) return 0;
+    int n = 0;
+    char line[128];
+    while (n < THEME_F_MAX && fgets(line, sizeof line, f)) {
+        char *p = line;
+        while (*p == ' ' || *p == '\t' || (unsigned char)*p == 0xEF || (unsigned char)*p == 0xBB || (unsigned char)*p == 0xBF) p++;
+        if (*p == '#' || *p == ';' || *p == '\r' || *p == '\n' || !*p) continue;
+        char *eq = strpbrk(p, "=:");
+        if (!eq) continue;
+        char *ne = eq;
+        while (ne > p && (ne[-1] == ' ' || ne[-1] == '\t')) ne--;
+        if (ne == p) continue;
+        unsigned rgb[4]; int got = 0;
+        for (char *q = eq + 1; *q && got < 4; ) {
+            if (*q == '#') q++;
+            unsigned v;
+            if (hex6(q, &v)) { rgb[got++] = v; q += 6; }
+            else q++;
+        }
+        if (got < 4) continue;
+        int k = 0;
+        for (char *q = p; q < ne && k < 10; q++) { unsigned ch = (unsigned char)toupper((unsigned char)*q); s_tf[n].n[k++] = (char)(ch >= 32 && ch <= 95 ? ch : '?'); }
+        s_tf[n].n[k] = 0;
+        for (int i = 0; i < 4; i++) s_tf[n].c[i] = RGB565((rgb[i] >> 16) & 255, (rgb[i] >> 8) & 255, rgb[i] & 255);
+        n++;
+    }
+    fclose(f);
+    ESP_LOGI(TAG, "Shared menu themes: %d (SD:/themes.txt)", n);
+    return n;
+}
 static void theme_pick(void)
 {
     const int start = s_theme;
-    int sel = s_theme;
+    char start_n[12]; snprintf(start_n, sizeof start_n, "%s", s_theme_sh_n);
+    const int nf = themes_read();
+    const int n = THEME_N + nf + 1;                /* built-in, (line) shared from the card, CUSTOM */
+    int sel = s_theme < THEME_N ? s_theme : s_theme == THEME_N ? n - 1 : THEME_N;
+    if (s_theme == THEME_SH) for (int i = 0; i < nf; i++) if (!strcmp(s_tf[i].n, s_theme_sh_n)) sel = THEME_N + i;
     while (1) {
-        static char rows[THEME_N + 1][24];
-        const char *it[THEME_N + 1];
-        for (int i = 0; i <= THEME_N; i++) { snprintf(rows[i], sizeof rows[i], "%s%s", i == s_theme ? "*" : " ", i < THEME_N ? THEMES[i].n : "CUSTOM"); it[i] = rows[i]; }
-        int r = run_list(IC_THEME " THEME", it, THEME_N + 1, sel);
+        static char rows[THEME_N + THEME_F_MAX + 1][24];
+        const char *it[THEME_N + THEME_F_MAX + 1];
+        for (int i = 0; i < n; i++) {
+            bool on; const char *nm;
+            if (i < THEME_N) { on = i == s_theme; nm = THEMES[i].n; }
+            else if (i < THEME_N + nf) { const ThemeF *t = &s_tf[i - THEME_N]; on = s_theme == THEME_SH && !strcmp(t->n, s_theme_sh_n) && !memcmp(t->c, s_theme_sh, sizeof s_theme_sh); nm = t->n; }
+            else { on = s_theme == THEME_N; nm = "CUSTOM"; }
+            snprintf(rows[i], sizeof rows[i], "%s%s", on ? "*" : " ", nm); it[i] = rows[i];
+        }
+        s_list_sep = THEME_N;                      /* (owner 2026-12-24) a line above the shared themes and CUSTOM */
+        int r = run_list(IC_THEME " THEME", it, n, sel);
+        s_list_sep = -1;
         if (r < 0) break;
-        if (r == THEME_N && !s_theme_cust_set && s_theme < THEME_N) { memcpy(s_theme_cust, THEMES[s_theme].c, sizeof s_theme_cust); s_theme_cust_set = true; theme_cust_save(); }   /* (CUSTOM starts as the theme in use) */
-        sel = r; s_theme = r; theme_apply();
+        sel = r;
+        if (r < THEME_N) s_theme = r;
+        else if (r < THEME_N + nf) {
+            memcpy(s_theme_sh, s_tf[r - THEME_N].c, sizeof s_theme_sh);
+            snprintf(s_theme_sh_n, sizeof s_theme_sh_n, "%s", s_tf[r - THEME_N].n);
+            s_theme = THEME_SH;
+        } else {
+            if (!s_theme_cust_set) {               /* (CUSTOM starts as the theme in use) */
+                memcpy(s_theme_cust, s_theme == THEME_SH ? s_theme_sh : THEMES[s_theme < THEME_N ? s_theme : 0].c, sizeof s_theme_cust);
+                s_theme_cust_set = true; theme_cust_save();
+            }
+            s_theme = THEME_N;
+        }
+        theme_apply();
     }
-    if (s_theme != start) {                       /* saved by name (see settings_load) */
+    if (s_theme != start || (s_theme == THEME_SH && strcmp(start_n, s_theme_sh_n))) {   /* saved by name (see settings_load) */
         nvs_handle_t nvs;
-        if (nvs_open("settings", NVS_READWRITE, &nvs) == ESP_OK) { nvs_set_str(nvs, "themename", s_theme < THEME_N ? THEMES[s_theme].n : "CUSTOM"); nvs_commit(nvs); nvs_close(nvs); }
+        if (nvs_open("settings", NVS_READWRITE, &nvs) == ESP_OK) {
+            char tn[24];
+            if (s_theme == THEME_SH) { snprintf(tn, sizeof tn, "SD:%s", s_theme_sh_n); nvs_set_blob(nvs, "themeshare", s_theme_sh, sizeof s_theme_sh); }
+            else snprintf(tn, sizeof tn, "%s", theme_name());
+            nvs_set_str(nvs, "themename", tn); nvs_commit(nvs); nvs_close(nvs);
+        }
     }
 }
 /* THEME > CUSTOM COLOURS (2026-12-24, Discord): the four tones from the swatch grid, applied at once. A tone that would
@@ -14600,18 +14792,51 @@ static void theme_cust_save(void)
     nvs_handle_t nvs;
     if (nvs_open("settings", NVS_READWRITE, &nvs) == ESP_OK) { nvs_set_blob(nvs, "themecust", s_theme_cust, sizeof s_theme_cust); nvs_commit(nvs); nvs_close(nvs); }
 }
+/* CUSTOM COLOURS > SAVE TO SD CARD: added to SD:/themes.txt as "MY THEME n", ready to share (rename it on a computer) */
+static void theme_save_to_sd(void)
+{
+    const int have = themes_read();
+    struct stat st;
+    const bool fresh = stat("/sdcard/themes.txt", &st) != 0;
+    FILE *f = fopen("/sdcard/themes.txt", "a");
+    char nm[16]; snprintf(nm, sizeof nm, "MY THEME %d", have + 1);
+    bool ok = f != NULL;
+    if (f) {
+        if (fresh) fputs("# TamaNest menu themes: NAME = background, faded text, text, highlight (up to 16, names up to 10 letters)\n", f);
+        unsigned rgb[4];
+        for (int i = 0; i < 4; i++) { const uint16_t c = s_theme_cust[i]; rgb[i] = (unsigned)(((c >> 11) & 31) * 255 / 31) << 16 | (unsigned)(((c >> 5) & 63) * 255 / 63) << 8 | (unsigned)((c & 31) * 255 / 31); }
+        if (fprintf(f, "%s = #%06X, #%06X, #%06X, #%06X\n", nm, rgb[0], rgb[1], rgb[2], rgb[3]) < 0) ok = false;
+        if (fclose(f) != 0) ok = false;
+    }
+    ESP_LOGI(TAG, "Custom menu colours saved to SD:/themes.txt as %s: %s", nm, ok ? "ok" : "FAILED");
+    vlcd_clear(0); vlcd_title(IC_THEME " CUSTOM");
+    if (ok) {
+        char l[32]; snprintf(l, sizeof l, "SAVED AS %s", nm);
+        vlcd_text_small_center(56, l, 2);
+        vlcd_text_small_center(67, "IN SD:/THEMES.TXT.", 2);
+        vlcd_text_small_center(84, "SHARE THE FILE, OR RENAME", 1);
+        vlcd_text_small_center(95, "IT THERE ON A COMPUTER.", 1);
+    } else {
+        vlcd_text_small_center(60, "COULD NOT WRITE TO", 2);
+        vlcd_text_small_center(71, "THE SD CARD.", 2);
+    }
+    vlcd_text_center(134, "C:BACK", 1);
+    vlcd_clock(); vlcd_present();
+    while (!(keys_poll() & 6)) vTaskDelay(pdMS_TO_TICKS(10));
+}
 static void theme_custom_edit(void)
 {
     static const char *const TONE[4] = { "BACKGROUND", "FADED TEXT", "TEXT", "HIGHLIGHT" };
     int sel = 0;
     while (1) {
-        const char *it[5];
+        const char *it[6];
         for (int i = 0; i < 4; i++) { it[i] = TONE[i]; XPAL[XCP0 + i - 4] = s_theme_cust[i]; }
-        it[4] = "DONE";
+        it[4] = IC_EXPORT " SAVE TO SD CARD"; it[5] = "DONE";
         s_list_swatch = 4; s_list_swatch_two = false;
-        int r = run_list(IC_THEME " CUSTOM", it, 5, sel);
+        int r = run_list(IC_THEME " CUSTOM", it, 6, sel);
         s_list_swatch = 0;
-        if (r < 0 || r == 4) return;
+        if (r < 0 || r == 5) return;
+        if (r == 4) { sel = r; theme_save_to_sd(); continue; }
         sel = r;
         int k = cpal_swatch_pick(TONE[r], s_theme_cust[r]);
         if (k < 0) continue;
@@ -14734,7 +14959,7 @@ static void menus_menu(void)
         static const char *const MB[6] = { "PLAIN", "LIGHT", "DARK", "LINED", "MID", "LINE" };
         static const char *const LO[3] = { "ROLL", "SPIN", "PET" };
         static const char *const RO[4] = { "OLDEST", "NEWEST", "A-Z", "MOST PLAYED" };
-        list_item(th, sizeof th, IC_THEME " THEME", s_theme < THEME_N ? THEMES[s_theme].n : "CUSTOM");
+        list_item(th, sizeof th, IC_THEME " THEME", theme_name());
         list_item(cc, sizeof cc, IC_CHILD " CUSTOM COLOURS", ">");   /* (indented: part of THEME, while it is CUSTOM) */
         static const char *const DM[3] = { "OFF", "ON", "BLACK" };
         list_item(dm, sizeof dm, IC_MOON " DARK MODE", DM[s_theme_dark]);
@@ -14744,7 +14969,8 @@ static void menus_menu(void)
         const char *items[6]; int id[6], n = 0;
         items[n] = th; id[n++] = 0;
         if (s_theme == THEME_N) { items[n] = cc; id[n++] = 5; }
-        items[n] = dm; id[n++] = 1; items[n] = mb; id[n++] = 2; items[n] = lo; id[n++] = 3; items[n] = ro; id[n++] = 4;
+        if (s_theme < THEME_N) { items[n] = dm; id[n++] = 1; }   /* (CUSTOM and shared themes: their own colours, no DARK MODE) */
+        items[n] = mb; id[n++] = 2; items[n] = lo; id[n++] = 3; items[n] = ro; id[n++] = 4;
         if (sel >= n) sel = n - 1;
         int k = run_list(IC_MENUBAR " MENUS", items, n, sel);
         if (k < 0) return;

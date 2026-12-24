@@ -145,7 +145,7 @@ update/        put tamanest.bin here to update without a computer
 ```
 
 TamaNest creates these folders the first time it starts with the card. An optional `wifi.txt` can sit next to them
-(see Updates below), and an optional `shells.txt` with your own shell colours (see Shell colours below). You can copy files without a card reader from **FILE TRANSFER** in the main menu:
+(see Updates below), an optional `shells.txt` with your own shell colours (see Shell colours below) and an optional `themes.txt` with menu themes (see Menu themes below). You can copy files without a card reader from **FILE TRANSFER** in the main menu:
 
 - **WI-FI TRANSFER**: open the card in any web browser on the same Wi-Fi (phone, tablet or computer). Scan the QR
   code on TamaNest's screen, or type the address and code it shows.
@@ -178,7 +178,25 @@ Put as many shell pictures as you like (PNG or BMP, 480x480 fits exactly; the mi
 SHELLS lists the folders (the game's own list first), then steps through a folder's pictures with A and B while the
 game stays on screen (C when you are done). NONE at the top takes the picture away. Each game remembers its own
 picture. Choosing a colour in SHELL COLOURS goes back to plain colours. (Pictures from the old
-`skins/TMGC COLOUR SHELLS/` folder are moved to `CUSTOM SHELLS/COLOUR TMGC/` automatically.)
+`skins/TMGC COLOUR SHELLS/` folder are moved to `CUSTOM SHELLS/COLOUR TMGC/` automatically. So are shell pictures
+inside skin folders, once: `skins/DIGIMON V1/shell.png` becomes `CUSTOM SHELLS/CLASSIC DIGIMON/DIGIMON V1.png`, and
+the games that used it keep it as their custom shell.)
+
+### Menu themes
+
+SETTINGS > MENUS > THEME > CUSTOM lets you pick TamaNest's four menu colours yourself (CUSTOM COLOURS). SAVE TO SD
+CARD there adds them to a text file called `themes.txt` in the top folder of the SD card, so you can share them. Themes
+in that file appear in the THEME list under the line, up to 16, one per line with a name (up to 10 letters) and four hex
+colours: background, faded text, text, highlight:
+
+```
+# my themes
+NIGHT SKY = #101828, #506080, #E8F0FF, #283850
+PEACH = #FFE0C8, #C89878, #402818, #F0B890
+```
+
+A theme you choose is remembered even if you later change or delete the file. CUSTOM and shared themes use exactly
+their own colours, so DARK MODE does not change them (make a dark one instead).
 
 ### Skins
 
@@ -232,7 +250,7 @@ example the Digimon can have their buttons on the side and the Tamagotchis at th
 | **Classic toys** | The original Tamagotchi (P1, P2, Angel, Morino, Umino, Genjintchi, Mothra, Tamaotch, Yasashii, Santaclautchi, Devilgotchi), Tamagotchi Mini (2017), Connection V3, Uratama, Friends and Tama-Go, the Pokémon Breeder mini (beta) and Pocket Pikachu (beta) in CLASSIC TMGC; Digimon V1-V4, the D-Tector (beta) and the D-Power (beta) in CLASSIC DIGIMON, with the LCD drawn dot by dot. |
 | **Skins** | Your own pictures for a game's shell, and for the classic toys the screen behind the LCD and the icons (see Skins below). |
 | **LCD effect** | SETTINGS > PICTURE, or quick menu > PICTURE: LCD COLOURS ON/OFF (softer colours like a real LCD; on by default on the 2.16, off on the 1.54) and LCD EFFECT, the pattern: OFF, GRID (a fine pixel grid), MATRIX (the 2.16's default: dark gaps between the pixels, like the real screens) or STRIPE (a red and a blue edge on each pixel), each explained on screen. INTENSITY (B steps 1X, 2X, 3X) sets how strong the pattern is. ON THE SHELL (off by default) puts the pattern on the shell, status bars, battery and clock too, at the normal size. Classic toys draw their own LCD dots, so it does not apply to them. |
-| **Menu colour** | SETTINGS > MENUS > THEME: TamaNest's menus in green, mint, sea glass, blue, lavender, pastel pink, pink, berry, amber or grey, or CUSTOM with your own four colours (CUSTOM COLOURS). DARK MODE gives any of them dark menus; BLACK makes the background pure black. |
+| **Menu colour** | SETTINGS > MENUS > THEME: TamaNest's menus in green, mint, sea glass, blue, lavender, pastel pink, pink, berry, amber or grey, or CUSTOM with your own four colours (CUSTOM COLOURS), saved to `themes.txt` to share; themes from that file are listed too. DARK MODE gives the built-in ones dark menus; BLACK makes the background pure black. |
 | **Custom status bars** | Hunger and happiness beside the game, in each toy's own style (hidden while the pet is out of its home). |
 | **Quick menu** | Hold C for 2 s while playing: brightness, sound, PICTURE (size, LCD colours and effect, saturation, palette), SHELL (shell colours, custom shells, text colour, status bars and their food icons, clock, battery icon or icon and percentage), GAME (game speed, clock sync, tone, fast menus or screen off, buttons for this game), then EZTOOLS, DLC, BUMP on the 4U/4U+, screenshot, SAVE & QUIT, RESTART ROM, EXPORT SAVE. |
 | **EZTOOLS** | EZGOTCHI: edit Gotchi Points. EZCARE: fill hunger and happiness, cure sickness. EZGROW: grow to the next stage now; the game plays its own evolution (Plus Color, Hexagontchi, iD, iD L, P's, 4U, 4U+ and Meets/On/Some; not while the pet sleeps). VIRTUAL DEKA: donate 1000 Gotchi Points to the Big Heart Tamagotchi for the Magokorotchi item (Plus Color, Hexagontchi, iD, iD Lovely Melody, iD L). Classic toys: EZCARE and EZGROW for P1, P2, Angel, Morino, Umino, Genjintchi, Mothra, Tamaotch, Yasashii, the Devilgotchi, Digimon V1 (English) to V4, Connection V3, Uratama, Tama-Go and Friends (EZGOTCHI too for the last four); EZCARE for the Santaclautchi. |
