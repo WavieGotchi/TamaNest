@@ -140,7 +140,7 @@ dlc/           DLC files, one folder per game: ID, IDL, PS, 4U, 4UPLUS, ON (also
 exports/       exported saves (quick menu > EXPORT SAVE)
 screenshots/   screenshots (quick menu > SCREENSHOT; see them in the main menu's SCREENSHOTS)
 skins/         your own pictures for a game's shell and classic screens (see Skins below);
-               skins/TMGC COLOUR SHELLS/ holds shell pictures for any colour game (see Custom shells below)
+               skins/CUSTOM SHELLS/ holds shell pictures, a folder for each game list (see Custom shells below)
 update/        put tamanest.bin here to update without a computer
 ```
 
@@ -170,9 +170,12 @@ colour even if you later change or delete the file.
 ### Custom shells
 
 Put as many shell pictures as you like (PNG or BMP, 480x480 fits exactly; the middle is hidden under the game) in
-`skins/TMGC COLOUR SHELLS/`. In a colour game, quick menu > SHELL > CUSTOM SHELLS steps through them with A and B
-while the game stays on screen (C when you are done). Each game remembers its own picture. Choosing a colour in
-SHELL COLOURS goes back to plain colours.
+`skins/CUSTOM SHELLS/`, in the folder for the game list they suit: `COLOUR TMGC`, `COLOUR DIGIMON`, `CLASSIC TMGC`,
+`CLASSIC DIGIMON` or `CLASSIC OTHER` (you can make more folders too). In any game, quick menu > SHELL > CUSTOM
+SHELLS lists the folders (the game's own list first), then steps through a folder's pictures with A and B while the
+game stays on screen (C when you are done). NONE at the top takes the picture away. Each game remembers its own
+picture. Choosing a colour in SHELL COLOURS goes back to plain colours. (Pictures from the old
+`skins/TMGC COLOUR SHELLS/` folder are moved to `CUSTOM SHELLS/COLOUR TMGC/` automatically.)
 
 ### Skins
 
@@ -190,6 +193,9 @@ game in TamaNest's list, or like its `roms/` folder for every ROM of that toy, f
 - `buttons.png` - Tamagotchi Yasashii only: its six buttons as a grid of 3 columns and 4 rows (192x256 fits
   exactly): top buttons (food, smile, heart) unlit, then lit, then bottom buttons (bath, light, scale) unlit, then lit.
   Transparent parts show the shell.
+
+For a classic toy with a skin, quick menu > SHELL has SKIN SHELL, SKIN SCREEN and SKIN ICONS, so each game can use
+only the parts of its skin you want (for example the screen picture with a custom shell, or the plain look).
 
 TamaNest doesn't come with any skins. Only use pictures you made yourself or have permission to use.
 
@@ -218,7 +224,7 @@ example the Digimon can have their buttons on the side and the Tamagotchis at th
 | **ROM folders** | Put ROMs loose in `roms/` or in folders of your own (up to two levels). TamaNest offers once to sort known ROMs like the main menu: `roms/COLOUR TMGC/<toy>/`, `roms/COLOUR DIGIMON/<toy>/`, `roms/CLASSIC TMGC/`, `roms/CLASSIC DIGIMON/` and `roms/CLASSIC OTHER/` (SETTINGS > ROMS > ROM FOLDERS: AUTO / OFF). The main menu only shows the game lists that have games. ROMs sorted by TamaNest 1.14 or older (`roms/PS/`, `roms/CLASSIC/` ...) move to the new folders by themselves. If a ROM file changes, TamaNest notices, reads it again and asks before loading a save made with the old file (SAVE CHECK). |
 | **Game list** | Each colour game shows its current pet (taken from the screen when the game saves) with its age and generation, for the Meets/On also its name, for example POMPOTCHI - AGE 1 - GEN 2. For the English P's also its name, for example PETITHANATCHI - AGE 0 - GEN 1 (long lines slide sideways on the highlighted game). Games without a pet yet show an egg and when they were last played. CLASSIC TMGC shows each classic's pet and, for most Tamagotchis and the Digimon, its age; editions of the same toy (for example P1, P1 JAPAN and P1 EN) are grouped into one row. SETTINGS > MENUS > SORT orders the lists by release year (OLDEST or NEWEST first), A-Z or MOST PLAYED. The list opens quickly: TamaNest keeps it on the card (`saves/list_cache.bin`) and only reads a game again when its save has changed. The loading screen shows the pet too, or (SETTINGS > MENUS > LOADING > PET) the pet walks along the loading bar. |
 | **Shell colours** | Quick menu > SHELL > SHELL COLOURS, for each game: AUTO (the toy's own colour), OFF, 19 built-in colours or your own (see below). At the normal size the colour changes live around the game. |
-| **Custom shells** | Quick menu > SHELL > CUSTOM SHELLS: shell pictures from `skins/TMGC COLOUR SHELLS/` for any colour game, chosen live (see below). |
+| **Custom shells** | Quick menu > SHELL > CUSTOM SHELLS: shell pictures from `skins/CUSTOM SHELLS/` (a folder for each game list) for any game, classics too, chosen live (see below). |
 | **Friends link** | Tamagotchi Friends: EXCHANGE, BFF, VISIT and SPECIAL without a second toy. In the game's connection menu TamaNest lists a new friend to meet, or friends you have met before with their friendship level. |
 | **Classic toys** | The original Tamagotchi (P1, P2, Angel, Morino, Umino, Genjintchi, Mothra, Tamaotch, Yasashii, Santaclautchi, Devilgotchi), Tamagotchi Mini (2017), Connection V3, Uratama, Friends and Tama-Go, the Pokémon Breeder mini (beta) and Pocket Pikachu (beta) in CLASSIC TMGC; Digimon V1-V4, the D-Tector (beta) and the D-Power (beta) in CLASSIC DIGIMON, with the LCD drawn dot by dot. |
 | **Skins** | Your own pictures for a game's shell, and for the classic toys the screen behind the LCD and the icons (see Skins below). |

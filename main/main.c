@@ -355,6 +355,7 @@ static int s_flip = OR_BOTTOM;
 static int s_flip_sys = OR_BOTTOM;
 static char s_orient_file[64];                     /* the running game ("" = menus: BUTTONS changes the main setting) */
 static void game_orient_begin(const char *filename);
+static void skin_off_key(char *k, size_t n, const char *filename);
 static void game_orient_end(void);
 /* raw key bits (A = GPIO left key with the buttons on top) -> A B C in reading order: left to right, or top to bottom
  * on a side. Buttons at the bottom or on the left: the left key with the buttons on top is now on the far end. */
@@ -1393,8 +1394,15 @@ static bool s_shell_pic;                           /* the picture is in use */
 /* CUSTOM SHELLS (2026-12-14, owner): shell pictures for any colour game in SD:/skins/TMGC COLOUR SHELLS/, chosen per
  * game in the quick menu (BORDER > CUSTOM SHELLS; NVS settings "sp<fnv of file name>" = the picture's file name). The
  * chosen one wins over the game's own skins/<game>/shell.png; SHELL COLOURS gives it up again. */
-#define SHELLS_DIR "/sdcard/skins/TMGC COLOUR SHELLS"
-static char s_shell_file[64];                      /* this game's chosen picture ("" = none) */
+/* (2026-12-24, Discord) one folder per game list: SD:/skins/CUSTOM SHELLS/COLOUR TMGC, CLASSIC TMGC, ... (any other
+ * folder in there is listed too). The choice is stored as "FOLDER/file"; a plain file name (before 2026-12-24) means
+ * the COLOUR TMGC folder, where the old SD:/skins/TMGC COLOUR SHELLS goes at the first start. */
+#define SHELLS_ROOT "/sdcard/skins/CUSTOM SHELLS"
+#define SHELLS_OLD  "/sdcard/skins/TMGC COLOUR SHELLS"
+static const char *const SHELL_FOLDERS[5] = { "COLOUR TMGC", "COLOUR DIGIMON", "CLASSIC TMGC", "CLASSIC DIGIMON", "CLASSIC OTHER" };
+static char s_shell_file[112];                     /* this game's chosen picture, "FOLDER/file" ("" = none) */
+/* (2026-12-24, Discord) parts of a classic's skin switched off for that game: 1 shell, 2 screen, 4 icons (NVS "sk<fnv>") */
+static uint8_t s_skin_off;
 static bool s_shell_custom, s_prep_custom;          /* s_shell_img is that picture / the picture being read is one */
 static inline bool clock_shown(void) { return s_shell_pic ? s_gclock_sk : s_game_clock; }
 static inline bool battery_shown(void) { return s_shell_pic ? s_bat_sk : s_battery_on; }
@@ -5787,6 +5795,31 @@ static bool rom_image_file(const char *path)
 /* SD card folders (owner 2026-11-22: "the roms folder is pretty messy"): roms/ only the games, saves/ our
  * .sav files (+ .prev / .bak safety copies), exports/, screenshots/, update/, dlc/<game>/; developer builds also
  * snaps/ and logs/ (battery diary, flash-save records, sleep locks). Files from the old layout are moved once. */
+static bool rmdir_mac_junk(const char *dp);
+static void shells_folders_prepare(void)           /* SD:/skins/CUSTOM SHELLS/<game list>/ (the old folder moves in once) */
+{
+    mkdir(SHELLS_ROOT, 0777);
+    char to[128]; snprintf(to, sizeof to, SHELLS_ROOT "/%s", SHELL_FOLDERS[0]);
+    struct stat st;
+    if (stat(SHELLS_OLD, &st) == 0 && S_ISDIR(st.st_mode)) {
+        if (stat(to, &st) != 0) {
+            if (rename(SHELLS_OLD, to) == 0) ESP_LOGI(TAG, "Custom shells: skins/TMGC COLOUR SHELLS moved to skins/CUSTOM SHELLS/%s", SHELL_FOLDERS[0]);
+        } else {                                   /* both there: move the pictures one by one (never over another) */
+            DIR *d = opendir(SHELLS_OLD);
+            struct dirent *e;
+            int moved = 0;
+            while (d && (e = readdir(d))) {
+                if (e->d_name[0] == '.') continue;
+                char a[200], b[200]; snprintf(a, sizeof a, SHELLS_OLD "/%s", e->d_name); snprintf(b, sizeof b, "%s/%s", to, e->d_name);
+                if (stat(b, &st) != 0 && rename(a, b) == 0) moved++;
+            }
+            if (d) closedir(d);
+            if (moved) ESP_LOGI(TAG, "Custom shells: %d picture(s) moved to skins/CUSTOM SHELLS/%s", moved, SHELL_FOLDERS[0]);
+            rmdir_mac_junk(SHELLS_OLD);
+        }
+    }
+    for (int i = 0; i < 5; i++) { snprintf(to, sizeof to, SHELLS_ROOT "/%s", SHELL_FOLDERS[i]); mkdir(to, 0777); }
+}
 static void sd_organise(void)
 {
     /* every folder a player uses exists from the first start (owner 2026-11-23); logs/ only in developer builds */
@@ -5795,7 +5828,7 @@ static void sd_organise(void)
     /* (owner 2026-12-22) one folder per home menu item, so players see where their games go (the RF_ names) */
     mkdir("/sdcard/roms/COLOUR TMGC", 0777); mkdir("/sdcard/roms/CLASSIC TMGC", 0777); mkdir("/sdcard/roms/COLOUR DIGIMON", 0777);
     mkdir("/sdcard/roms/CLASSIC DIGIMON", 0777); mkdir("/sdcard/roms/CLASSIC OTHER", 0777); mkdir(SAVE_BACKUP_DIR, 0777); mkdir("/sdcard/update", 0777); mkdir("/sdcard/dlc", 0777);
-    mkdir("/sdcard/exports", 0777); mkdir("/sdcard/screenshots", 0777); mkdir("/sdcard/skins", 0777); mkdir(SHELLS_DIR, 0777);
+    mkdir("/sdcard/exports", 0777); mkdir("/sdcard/screenshots", 0777); mkdir("/sdcard/skins", 0777); shells_folders_prepare();
 #if TL_DEVLOG
     mkdir("/sdcard/logs", 0777);
 #endif
@@ -8413,7 +8446,7 @@ static bool cls_start(const char *path, const char *filename, const ClsInfo *ci)
     if (cls_pad_count() || ci->motion == CLS_MOT_DTECT || ci->motion == CLS_MOT_DPOW || ci->kind == CLS_PMINI || ci->kind == CLS_PIKA || ci->kind == CLS_DIGI || (ci->kind == CLS_T7 && ci->size == 786432 && !cls_friends_link())) { s_touch_game = true; touch_enable(true); }   /* Yasashii: its
                                                   * buttons can be tapped; D-Tector: light sensor / trigger */
     cpal_load(filename);                          /* PALETTE (before the skin pictures: they use its paper / ink) */
-    skin_shell_prepare(filename, 0);              /* (first: reading it needs ~1.2 MB for a moment, which the 1.54 only
+    skin_shell_prepare(filename, 1);              /* (first: reading it needs ~1.2 MB for a moment, which the 1.54 only
                                                    * has before the classic pictures below are made) */
     skin_classic_load(filename);                  /* the player's own screen / icons pictures, if any */
     s_emu = NULL;
@@ -10672,14 +10705,14 @@ static void shell_file_save(void)
     if (s_shell_file[0]) nvs_set_str(nvs, k, s_shell_file); else nvs_erase_key(nvs, k);
     nvs_commit(nvs); nvs_close(nvs);
 }
-/* mode 0: a classic toy (its own skin only), 1: a colour game starting (reads its CUSTOM SHELLS choice), 2: a colour
- * game, keep s_shell_file as it is (the picker). During the loading screen: read the shell picture. */
+/* mode 0 / 1: a game starting (reads its CUSTOM SHELLS choice; 0 was "classic: own skin only" before 2026-12-24, classics
+ * have custom shells now), 2: keep s_shell_file as it is (the picker). During the loading screen: read the shell picture. */
 static void skin_shell_prepare(const char *filename, int mode)
 {
     skin_shell_free();
     s_prep_custom = false;
-    char dir[96], fn[160], err[64];
-    if (mode == 1) {
+    char dir[96], fn[200], err[64];
+    if (mode != 2) {
         s_shell_file[0] = 0;
         char k[16]; shell_file_key(k, sizeof k, filename);
         nvs_handle_t nvs; size_t len = sizeof s_shell_file;
@@ -10687,11 +10720,14 @@ static void skin_shell_prepare(const char *filename, int mode)
             if (nvs_get_str(nvs, k, s_shell_file, &len) != ESP_OK) s_shell_file[0] = 0;
             nvs_close(nvs);
         }
-    } else if (mode == 0) s_shell_file[0] = 0;
+        if (s_shell_file[0] && !strchr(s_shell_file, '/')) {   /* (chosen before 2026-12-24: the COLOUR TMGC folder) */
+            char t[112]; snprintf(t, sizeof t, "%s/%s", SHELL_FOLDERS[0], s_shell_file); snprintf(s_shell_file, sizeof s_shell_file, "%s", t);
+        }
+    }
     struct stat st;
-    if (s_shell_file[0] && !s_dev_noskin && snprintf(fn, sizeof fn, SHELLS_DIR "/%s", s_shell_file) < (int)sizeof fn &&
+    if (s_shell_file[0] && !s_dev_noskin && snprintf(fn, sizeof fn, SHELLS_ROOT "/%s", s_shell_file) < (int)sizeof fn &&
         stat(fn, &st) == 0 && S_ISREG(st.st_mode)) s_prep_custom = true;
-    else if (!skin_dir(filename, dir, sizeof dir) || !skin_file(dir, "shell", fn, sizeof fn)) return;
+    else if ((s_skin_off & 1) || !skin_dir(filename, dir, sizeof dir) || !skin_file(dir, "shell", fn, sizeof fn)) return;
     const int64_t t0 = esp_timer_get_time();
     uint16_t *img = heap_caps_malloc(SCR_W * SCR_H * 2, MALLOC_CAP_SPIRAM);
     uint8_t *a = heap_caps_malloc(SCR_W * SCR_H, MALLOC_CAP_SPIRAM);
@@ -10832,7 +10868,7 @@ static void skin_classic_load(const char *filename)  /* classics: screen and ico
     int iw = 0, ih = 0;
     int16_t cells[10][4];
     const int nic = cls_icon_cells(cells);         /* 8 (E0C6200 toys) or 10 (V3, Uratama: 2026-12-15) icons, 0 = none */
-    if (nic && skin_file(dir, "icons", fn, sizeof fn) && img_size(fn, &iw, &ih) && ih > 0) {
+    if (nic && !(s_skin_off & 4) && skin_file(dir, "icons", fn, sizeof fn) && img_size(fn, &iw, &ih) && ih > 0) {
         /* read with 64x64 pixels per icon: coverage for the full-resolution icons, and bit masks (screenshots) */
         const int per = nic / 2;                   /* icons per row in the two-row layout */
         const bool row = iw >= nic * ih / 2;       /* one row of all of them, else two rows */
@@ -10883,7 +10919,7 @@ static void skin_classic_load(const char *filename)  /* classics: screen and ico
             heap_caps_free(s_skin_ic64); s_skin_ic64 = NULL;
         }
         heap_caps_free(ip); heap_caps_free(ia);
-    } else if (skin_file(dir, "icons", fn, sizeof fn)) ESP_LOGW(TAG, "Skin: %s not used (not a PNG or BMP)", fn + 8);
+    } else if (!(s_skin_off & 4) && skin_file(dir, "icons", fn, sizeof fn)) ESP_LOGW(TAG, "Skin: %s not used (not a PNG or BMP)", fn + 8);
     if (cls_pad_count() && skin_file(dir, "buttons", fn, sizeof fn)) {   /* Yasashii: the six buttons, unlit and lit */
         uint16_t *bp = heap_caps_malloc(192 * 256 * 2, MALLOC_CAP_SPIRAM); uint8_t *ba = heap_caps_malloc(192 * 256, MALLOC_CAP_SPIRAM);
         int bw = 0, bh = 0;
@@ -10897,7 +10933,7 @@ static void skin_classic_load(const char *filename)  /* classics: screen and ico
     const uint16_t paper = cls_paper();            /* the plain LCD colour (transparent parts, or no screen picture) */
     uint16_t *bg = heap_caps_malloc(480 * 480 * 2, MALLOC_CAP_SPIRAM), *b128 = heap_caps_malloc(128 * 128 * 2, MALLOC_CAP_SPIRAM);
     bool have_screen = false;
-    if (bg && b128 && skin_file(dir, "screen", fn, sizeof fn)) {   /* kept at 480x480: shown at the panel's resolution behind the dots */
+    if (bg && b128 && !(s_skin_off & 2) && skin_file(dir, "screen", fn, sizeof fn)) {   /* kept at 480x480: shown at the panel's resolution behind the dots */
         uint8_t *ba = heap_caps_malloc(480 * 480, MALLOC_CAP_SPIRAM);
         int sw = 0, sh = 0;
         if (ba && img_load(fn, 480, 480, bg, ba, &sw, &sh, err, sizeof err)) {
@@ -11114,10 +11150,11 @@ static void shell_reload(void)
     skin_shell_load(s_game_file);
     shell_apply();
 }
-static int shell_files(char (*out)[64], int max)   /* the pictures in SD:/skins/TMGC COLOUR SHELLS, sorted */
+static int shell_files(const char *folder, char (*out)[64], int max)   /* the pictures in SD:/skins/CUSTOM SHELLS/<folder>, sorted */
 {
     int n = 0;
-    DIR *d = opendir(SHELLS_DIR);
+    char dp[96]; snprintf(dp, sizeof dp, SHELLS_ROOT "/%s", folder);
+    DIR *d = opendir(dp);
     if (!d) return 0;
     struct dirent *e;
     while (n < max && (e = readdir(d))) {
@@ -11190,31 +11227,39 @@ static void shell_pick(void)
     }
     if (s_shell_sel != start || s_bezel_col != start_col) shell_save();
 }
-/* Quick menu > BORDER > CUSTOM SHELLS: NONE, then the pictures in SD:/skins/TMGC COLOUR SHELLS. Live like SHELL COLOURS
- * (A previous, B next, C done) when the shell can be seen, else a list. */
-static void custom_shell_pick(void)
+static void dev_skin_job(void *a);
+static int cls_group(const ClsInfo *ci);
+/* Quick menu > SHELL > CUSTOM SHELLS > a folder: NONE, then the pictures in SD:/skins/CUSTOM SHELLS/<folder>. Live like
+ * SHELL COLOURS (A previous, B next, C done) when the shell can be seen, else a list. */
+static void custom_shell_pick_in(const char *folder)
 {
     enum { MAXF = 40 };
     static EXT_RAM_BSS_ATTR char files[MAXF][64];
-    const int nf = shell_files(files, MAXF);
+    const int nf = shell_files(folder, files, MAXF);
     if (!nf) {
         vlcd_clear(0);
         vlcd_title(IC_PICSHELL " CUSTOM");
-        vlcd_rect(6, 44, VL - 12, 50, 1);
+        vlcd_rect(6, 44, VL - 12, 59, 1);
         vlcd_text_small_center(50, "NO SHELL PICTURES FOUND.", 2);
         vlcd_text_small_center(61, "PUT PNG PICTURES (480X480)", 2);
         vlcd_text_small_center(70, "IN THE SD CARD'S FOLDER", 2);
-        vlcd_text_small_center(79, "SKINS/TMGC COLOUR SHELLS", 2);
+        vlcd_text_small_center(79, "SKINS/CUSTOM SHELLS/", 2);
+        vlcd_text_small_center(88, folder, 2);
         vlcd_text_center(134, "C:BACK", 1);
         vlcd_clock(); vlcd_battery(); vlcd_present();
         while (!(keys_poll() & 6)) vTaskDelay(pdMS_TO_TICKS(10));
         return;
     }
-    char start[64]; snprintf(start, sizeof start, "%s", s_shell_file);
+    char start[112]; snprintf(start, sizeof start, "%s", s_shell_file);
+    char fp[200];
+    #define CS_PATH(i) (snprintf(fp, sizeof fp, SHELLS_ROOT "/%s/%s", folder, files[(i) - 1]), fp)
     int cur = 0;
-    for (int i = 0; i < nf; i++) if (s_shell_custom && !strcmp(files[i], s_shell_file)) cur = i + 1;
+    for (int i = 0; i < nf; i++) {
+        char t[112]; snprintf(t, sizeof t, "%s/%s", folder, files[i]);
+        if (s_shell_custom && !strcmp(t, s_shell_file)) cur = i + 1;
+    }
     const int N = nf + 1;
-    #define CS_SET(i) do { if ((i) == 0) s_shell_file[0] = 0; else snprintf(s_shell_file, sizeof s_shell_file, "%s", files[(i) - 1]); shell_reload(); } while (0)
+    #define CS_SET(i) do { if ((i) == 0) s_shell_file[0] = 0; else snprintf(s_shell_file, sizeof s_shell_file, "%s/%s", folder, files[(i) - 1]); shell_reload(); } while (0)
     if (!shell_preview_ready()) {
         static EXT_RAM_BSS_ATTR char rows[MAXF + 1][24];
         const char *it[MAXF + 1];
@@ -11228,8 +11273,7 @@ static void custom_shell_pick(void)
         if (r >= 0 && r != cur) {
             CS_SET(r);
             if (r && !s_shell_custom) {               /* (2026-12-15) say why the picture is not used */
-                char fp[200]; snprintf(fp, sizeof fp, "%s/%s", SHELLS_DIR, files[r - 1]);
-                const bool webp = img_is_webp(fp), mem = !webp && s_shell_nomem;
+                const bool webp = img_is_webp(CS_PATH(r)), mem = !webp && s_shell_nomem;
                 vlcd_clear(0);
                 vlcd_title(IC_PICSHELL " CUSTOM");
                 vlcd_rect(6, 50, VL - 12, 40, 1);
@@ -11260,8 +11304,7 @@ static void custom_shell_pick(void)
                 if (cur) {
                     shell_file_title(files[cur - 1], t, sizeof t);
                     if (!s_shell_custom) {                /* (too big, wrong kind of file, no memory) */
-                        char fp[200]; snprintf(fp, sizeof fp, "%s/%s", SHELLS_DIR, files[cur - 1]);
-                        if (img_is_webp(fp)) snprintf(t, sizeof t, "WEBP: SAVE AS PNG");   /* (one line: the box has room for one) */
+                        if (img_is_webp(CS_PATH(cur))) snprintf(t, sizeof t, "WEBP: SAVE AS PNG");   /* (one line: the box has room for one) */
                         else if (s_shell_nomem) snprintf(t, sizeof t, "NOT ENOUGH MEMORY");
                         else snprintf(t, sizeof t, "CANNOT READ IT");
                     }
@@ -11285,10 +11328,89 @@ static void custom_shell_pick(void)
         live_pick_end();
     }
     #undef CS_SET
+    #undef CS_PATH
     if (s_shell_custom ? strcmp(start, s_shell_file) : start[0] != 0) {
         if (!s_shell_custom) s_shell_file[0] = 0;   /* (one that could not be read is not kept) */
         shell_file_save();
     }
+}
+static const char *shell_own_folder(void)          /* the CUSTOM SHELLS folder of the running game's list */
+{
+    if (s_dmc_active) return SHELL_FOLDERS[1];
+    if (s_cls && s_cls_info) { const int g = cls_group(s_cls_info); return SHELL_FOLDERS[g == 1 ? 3 : g == 2 ? 4 : 2]; }
+    return SHELL_FOLDERS[0];
+}
+/* Quick menu > SHELL > CUSTOM SHELLS (2026-12-24, Discord: a folder per game list): NONE, then the folders in
+ * SD:/skins/CUSTOM SHELLS with how many pictures each holds, this game's list first. Any game may use any folder. */
+static void custom_shell_pick(void)
+{
+    enum { MAXD = 16 };
+    static EXT_RAM_BSS_ATTR char dirs[MAXD][48];
+    int nd = 0;
+    const char *own = shell_own_folder();
+    snprintf(dirs[nd++], 48, "%s", own);
+    for (int i = 0; i < 5; i++) if (strcmp(SHELL_FOLDERS[i], own)) snprintf(dirs[nd++], 48, "%s", SHELL_FOLDERS[i]);
+    DIR *d = opendir(SHELLS_ROOT);                 /* folders the player made too */
+    struct dirent *e;
+    while (d && nd < MAXD && (e = readdir(d))) {
+        if (e->d_name[0] == '.' || e->d_name[0] == '_' || strlen(e->d_name) >= 48) continue;
+        char p2[128]; struct stat st; snprintf(p2, sizeof p2, SHELLS_ROOT "/%s", e->d_name);
+        if (stat(p2, &st) != 0 || !S_ISDIR(st.st_mode)) continue;
+        bool known = false;
+        for (int i = 0; i < nd; i++) if (!strcasecmp(dirs[i], e->d_name)) known = true;
+        if (!known) snprintf(dirs[nd++], 48, "%s", e->d_name);
+    }
+    if (d) closedir(d);
+    int sel = 0;
+    while (1) {
+        static EXT_RAM_BSS_ATTR char rows[MAXD + 1][24];
+        const char *it[MAXD + 1];
+        static EXT_RAM_BSS_ATTR char cnt_files[40][64];
+        snprintf(rows[0], sizeof rows[0], "%sNONE", s_shell_custom ? " " : "*");
+        it[0] = rows[0];
+        for (int i = 0; i < nd; i++) {
+            const int c = shell_files(dirs[i], cnt_files, 40);
+            const bool here = s_shell_custom && !strncmp(s_shell_file, dirs[i], strlen(dirs[i])) && s_shell_file[strlen(dirs[i])] == '/';
+            char nm[24], v[8];
+            snprintf(nm, sizeof nm, "%s%.13s", here ? "*" : " ", dirs[i]);
+            snprintf(v, sizeof v, "%d >", c);
+            list_item(rows[i + 1], sizeof rows[i + 1], nm, v);
+            it[i + 1] = rows[i + 1];
+        }
+        int r = run_list(IC_PICSHELL " CUSTOM", it, nd + 1, sel);   /* (short: "THIS GAME" at the right) */
+        if (r < 0) return;
+        sel = r;
+        if (r == 0) {
+            if (s_shell_file[0]) { s_shell_file[0] = 0; shell_reload(); shell_file_save(); }
+            return;
+        }
+        custom_shell_pick_in(dirs[r - 1]);
+    }
+}
+/* SKIN parts for a classic (2026-12-24, Discord): which of its skin's pictures this game uses */
+static bool skin_has(const char *part)
+{
+    char dir[96], fn[160];
+    return skin_dir(s_game_file, dir, sizeof dir) && skin_file(dir, part, fn, sizeof fn);
+}
+static void skin_off_key(char *k, size_t n, const char *filename)
+{
+    snprintf(k, n, "sk%08lx", (unsigned long)rs_fnv((const uint8_t *)filename, strlen(filename)));
+}
+static void skin_part_toggle(uint8_t bit)
+{
+    s_skin_off ^= bit;
+    char k[16]; skin_off_key(k, sizeof k, s_game_file);
+    nvs_handle_t nvs;
+    if (nvs_open("settings", NVS_READWRITE, &nvs) == ESP_OK) {
+        if (s_skin_off) nvs_set_i32(nvs, k, s_skin_off); else nvs_erase_key(nvs, k);
+        nvs_commit(nvs); nvs_close(nvs);
+    }
+    emu_call(dev_skin_job, NULL);                  /* (the screen / icons pictures again, between emulator steps) */
+    skin_shell_prepare(s_game_file, 2);
+    shell_load(s_game_file);
+    ESP_LOGI(TAG, "Skin parts for %s: shell %s, screen %s, icons %s", s_game_file, s_skin_off & 1 ? "off" : "on",
+             s_skin_off & 2 ? "off" : "on", s_skin_off & 4 ? "off" : "on");
 }
 /* PALETTE for the classic toys (2026-12-08, from Rurounik's ClassicPalette23: his 10 presets, 12 more, 64 custom
  * colours). The LCD's paper, light, mid and dark tones; the 1-bit toys use paper and dark, Tama-Go / Friends all four.
@@ -12165,6 +12287,12 @@ static void game_orient_begin(const char *filename)   /* a game starts: its own 
         nvs_close(nvs);
     }
     if (want != s_flip) { s_flip = want; orient_apply(); }
+    s_skin_off = 0;                                /* (and which parts of a classic's skin it uses) */
+    skin_off_key(k, sizeof k, filename);
+    if (nvs_open("settings", NVS_READONLY, &nvs) == ESP_OK) {
+        if (nvs_get_i32(nvs, k, &v) == ESP_OK) s_skin_off = (uint8_t)(v & 7);
+        nvs_close(nvs);
+    }
 }
 static void game_orient_end(void)                  /* back in the menus: the main BUTTONS setting */
 {
@@ -14383,7 +14511,7 @@ static void quick_menu_body(void)
         else if (id == Q_SKIN) {                      /* reload the skin (or none): emulator paused between steps */
             s_dev_noskin = !s_dev_noskin;
             emu_call(dev_skin_job, NULL);
-            skin_shell_prepare(s_game_file, s_cls ? 0 : 2);
+            skin_shell_prepare(s_game_file, 2);
             shell_load(s_game_file);
         }
 #if TL_DEVLOG || TL_RAMDUMP == 3
@@ -14633,14 +14761,18 @@ static void menus_menu(void)
 }
 
 /* Quick menu > BORDER: what is drawn around the game (shell, status bars, border clock, battery). */
+static int16_t s_cells_tmp[10][4];                 /* (border_menu: does this classic have icons at all) */
 static void border_menu(void)
 {
     int sel = 0;
     while (1) {
-        char gc[24], sh[24], cs[24], bt[24], sb[24], bi[24];
+        char gc[24], sh[24], cs[24], bt[24], sb[24], bi[24], k1[24], k2[24], k3[24];
         static const char *const BI[3] = { "AUTO", "DARK", "LIGHT" };
         list_item(sh, sizeof sh, IC_SHELL " SHELL COLOURS", ">");
-        list_item(cs, sizeof cs, IC_PICSHELL " CUSTOM SHELLS", ">");   /* (colour games, Meets/On: not the classic toys) */
+        list_item(cs, sizeof cs, IC_PICSHELL " CUSTOM SHELLS", ">");   /* (every game since 2026-12-24, the classic toys too) */
+        list_item(k1, sizeof k1, IC_PICSHELL " SKIN SHELL", s_skin_off & 1 ? "OFF" : "ON");   /* (classics with a skin: which parts */
+        list_item(k2, sizeof k2, IC_SCREEN " SKIN SCREEN", s_skin_off & 2 ? "OFF" : "ON");    /*  of it this game uses) */
+        list_item(k3, sizeof k3, IC_GRID " SKIN ICONS", s_skin_off & 4 ? "OFF" : "ON");
         list_item(sb, sizeof sb, IC_HEART " STATUS BARS", s_bars_on ? "ON" : "OFF");
         list_item(gc, sizeof gc, IC_CLOCK " CLOCK", clock_shown() ? "ON" : "OFF");   /* (own setting while a shell picture is used) */
         list_item(bt, sizeof bt, IC_BATT " BATTERY", !battery_shown() ? "OFF" : !s_bat_pct_on ? "ICON" : s_bat_only ? "%" : "ICON+%");
@@ -14648,9 +14780,14 @@ static void border_menu(void)
         char fi[24];
         list_item(fi, sizeof fi, IC_CHILD " FOOD ICONS", s_food_game ? "GAME" : "OWN");   /* (indented: part of STATUS BARS) */
         /* SHELL (2026-12-21, owner: regrouped; was BORDER): the shell's look, then what is shown on it */
-        const char *items[8]; int id[8], n = 0;
+        const char *items[12]; int id[12], n = 0;
         items[n] = sh; id[n++] = 0;
-        if (!s_cls) { items[n] = cs; id[n++] = 4; }
+        items[n] = cs; id[n++] = 4;
+        if (s_cls) {                                   /* (only the parts its skin has) */
+            if (skin_has("shell")) { items[n] = k1; id[n++] = 7; }
+            if (skin_has("screen")) { items[n] = k2; id[n++] = 8; }
+            if (cls_icon_cells((int16_t (*)[4])s_cells_tmp) && skin_has("icons")) { items[n] = k3; id[n++] = 9; }
+        }
         items[n] = bi; id[n++] = 5;
         items[n] = sb; id[n++] = 1;
         if (s_bars_on && !s_cls && s_food.n) { items[n] = fi; id[n++] = 6; }   /* (only when the game's icons were found) */
@@ -14664,6 +14801,9 @@ static void border_menu(void)
         else if (id[r] == 2) game_clock_toggle();
         else if (id[r] == 5) { s_border_ink = (s_border_ink + 1) % 3; save_flag("bordink", s_border_ink); }   /* (redrawn when the menu closes) */
         else if (id[r] == 6) { s_food_game = !s_food_game; save_flag("foodrom", s_food_game); s_bars_redraw = true; }
+        else if (id[r] == 7) skin_part_toggle(1);
+        else if (id[r] == 8) skin_part_toggle(2);
+        else if (id[r] == 9) skin_part_toggle(4);
         else battery_toggle();
     }
 }
