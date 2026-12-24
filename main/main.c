@@ -11993,7 +11993,7 @@ static void skin_shells_migrate(void)
     if (done || !s_sd_ok) return;
     const int64_t t0 = esp_timer_get_time();
     char saved_name[sizeof s_loading_name]; snprintf(saved_name, sizeof saved_name, "%s", s_loading_name);
-    struct { uint32_t dir; char rel[112]; } moved[24];
+    static EXT_RAM_BSS_ATTR struct { uint32_t dir; char rel[112]; } moved[24];   /* (static: 2.7 KB kept off the menu task's stack) */
     int nm = 0, nmoved = 0, ngames = 0;
     const int nc = s_cls_cache_n > 0 ? s_cls_cache_n : 0;
     for (int i = 0; i < s_rom_count + nc; i++) {
@@ -14979,7 +14979,7 @@ static void border_menu(void)
 {
     int sel = 0;
     while (1) {
-        char gc[24], sh[24], cs[24], bt[24], sb[24], bi[24], k1[24], k2[24], k3[24];
+        static EXT_RAM_BSS_ATTR char gc[24], sh[24], cs[24], bt[24], sb[24], bi[24], k1[24], k2[24], k3[24];   /* (static: kept off the menu task's stack) */
         static const char *const BI[3] = { "AUTO", "DARK", "LIGHT" };
         list_item(sh, sizeof sh, IC_SHELL " SHELL COLOURS", ">");
         list_item(cs, sizeof cs, IC_PICSHELL " CUSTOM SHELLS", ">");   /* (every game since 2026-12-24, the classic toys too) */
