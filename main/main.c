@@ -14570,7 +14570,7 @@ static void quick_menu_body(void)
         const char *xp = export_armed ? IC_EXPORT " EXPORT: B AGAIN" : IC_EXPORT " EXPORT SAVE";
         /* item list built per pass: ids, so optional items (points, test items) can come and go */
         enum { Q_POWEROFF = 100 };
-        enum { Q_BRIGHT, Q_SOUND, Q_SCREEN, Q_BORDER, Q_EXTRAS, Q_POINTS, Q_DLC, Q_BUMP, Q_GMENU, Q_SHOT, Q_HEART, Q_SNAP5, Q_SNAP10, Q_SKICONS, Q_SKIN, Q_DMCHILD, Q_QUIT, Q_RESTART, Q_EXPORT };
+        enum { Q_BRIGHT, Q_SOUND, Q_SCREEN, Q_BORDER, Q_EXTRAS, Q_POINTS, Q_DLC, Q_BUMP, Q_GMENU, Q_SHOT, Q_HEART, Q_SNAP5, Q_SNAP10, Q_DMCHILD, Q_QUIT, Q_RESTART, Q_EXPORT };
         const char *items[22]; int ids[22], n = 0;
         items[n] = b;  ids[n++] = Q_BRIGHT;
         items[n] = so; ids[n++] = Q_SOUND;
@@ -14588,12 +14588,6 @@ static void quick_menu_body(void)
         items[n] = "SNAPSHOT IN 10S"; ids[n++] = Q_SNAP10;
 #endif
 #if TL_DEVLOG || TL_RAMDUMP == 3
-        char si[24];                                  /* developer builds: compare a skin's icons with our built-in ones */
-        if (s_cls && cls_skin_icons_have()) { list_item(si, sizeof si, "SKIN ICONS", s_dev_icons_off ? "OFF" : "ON"); items[n] = si; ids[n++] = Q_SKICONS; }
-        char sk[24];
-        if (s_cls) {
-            list_item(sk, sizeof sk, "SKIN", s_dev_noskin ? "OFF" : "ON"); items[n] = sk; ids[n++] = Q_SKIN;
-        }
         if (s_cls && s_cls_info && s_cls_info->kind == CLS_DIGI) {
             items[n] = child_armed ? "MAKE CHILD: B AGAIN" : "MAKE CHILD (TEST)"; ids[n++] = Q_DMCHILD;
         }
@@ -14629,12 +14623,6 @@ static void quick_menu_body(void)
             tn4u_ble_bump_request(esp_timer_get_time());
             break;
         }
-        else if (id == Q_SKIN) {                      /* reload the skin (or none): emulator paused between steps */
-            s_dev_noskin = !s_dev_noskin;
-            emu_call_here(dev_skin_job, NULL);
-            skin_shell_prepare(s_game_file, 2);
-            shell_load(s_game_file);
-        }
 #if TL_DEVLOG || TL_RAMDUMP == 3
         else if (id == Q_DMCHILD) {
             if (!child_armed) { child_armed = true; continue; }
@@ -14642,7 +14630,6 @@ static void quick_menu_body(void)
             break;
         }
 #endif
-        else if (id == Q_SKICONS) { s_dev_icons_off = !s_dev_icons_off; cls_skin_icons_off(s_dev_icons_off); s_skin_hi_dirty = true; }
         else if (id == Q_GMENU) { cls_devil_menu(); break; }   /* back to the game, which opens its menu */
         else if (id == Q_SHOT) {                  /* touch button bar (2.16 normal size) or the 3 s countdown */
             if (shotbar_possible()) s_shotbar_req = true;
