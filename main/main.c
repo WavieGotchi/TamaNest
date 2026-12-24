@@ -496,13 +496,26 @@ static const MenuTheme THEMES[] = {
                     RGB565(0x52, 0x56, 0x4E), RGB565(0xE2, 0xE4, 0xDC), RGB565(0x88, 0x8C, 0x80) } },
 };
 #define THEME_N ((int)(sizeof THEMES / sizeof THEMES[0]))
-static int s_theme;
-static bool s_theme_dark;                          /* DARK MODE (2026-12-18, Discord request): light text on a dark background */
+static int s_theme;                                /* 0..THEME_N-1 the themes above, THEME_N = CUSTOM */
+static int s_theme_dark;                           /* DARK MODE (2026-12-18, Discord request): 1 light text on a dark background, 2 BLACK (2026-12-24: pure black, for AMOLED) */
+static uint16_t s_theme_cust[4];                   /* CUSTOM theme (2026-12-24, Discord): background, faded text, text, highlight (NVS "themecust") */
+static bool s_theme_cust_set;
 static uint16_t PAL_GRID[4];
 static void theme_apply(void)
 {
-    if (s_theme < 0 || s_theme >= THEME_N) s_theme = 0;
-    const uint16_t *t = THEMES[s_theme].c;
+    if (s_theme < 0 || s_theme > THEME_N) s_theme = 0;
+    uint16_t cust[7];
+    if (s_theme == THEME_N) {                      /* CUSTOM: four tones chosen; the rest made from them as the built-in themes are */
+        if (!s_theme_cust_set) memcpy(s_theme_cust, THEMES[0].c, sizeof s_theme_cust);
+        memcpy(cust, s_theme_cust, sizeof s_theme_cust);
+        const uint16_t b = s_theme_cust[0], k = s_theme_cust[2];
+        const int R = ((b >> 11) & 31) << 3, G = ((b >> 5) & 63) << 2, B = (b & 31) << 3;
+        const int r2 = ((k >> 11) & 31) << 3, g2 = ((k >> 5) & 63) << 2, b2 = (k & 31) << 3;
+        cust[4] = RGB565(R + (r2 - R) * 62 / 100, G + (g2 - G) * 62 / 100, B + (b2 - B) * 62 / 100);   /* XYEAR: towards the text */
+        cust[5] = RGB565(R + (255 - R) * 45 / 100, G + (255 - G) * 45 / 100, B + (255 - B) * 45 / 100);   /* XSHINE: lighter */
+        cust[6] = RGB565(R * 66 / 100, G * 66 / 100, B * 66 / 100);                                      /* XSPOTSH: darker */
+    }
+    const uint16_t *t = s_theme == THEME_N ? cust : THEMES[s_theme].c;
     uint16_t c[8];
     memcpy(c, t, 7 * sizeof c[0]);
     if (s_theme_dark) {                            /* DARK MODE: the same colour, the steps the other way round - background */
@@ -513,6 +526,7 @@ static void theme_apply(void)
         c[4] = DK(85);                             /* XYEAR: between the faded and the light text */
         c[5] = DK(78); c[6] = DK(44);              /* the loading egg is light here: its shade and spot-in-shade */
         XPAL[XDKBAR - 4] = DK(6);                  /* DARK menu bar: darker than the background */
+        if (s_theme_dark == 2) { c[0] = 0; c[3] = DK(24); XPAL[XDKBAR - 4] = 0; }   /* BLACK: the background really black (menu_black keeps it so) */
         #undef DK
         #undef LT
     }
@@ -523,6 +537,8 @@ static void theme_apply(void)
     }
     XPAL[XYEAR - 4] = c[4]; XPAL[XSHINE - 4] = c[5]; XPAL[XSPOTSH - 4] = c[6];
 }
+/* DARK MODE BLACK: pure black stays pure black on the panel (LCD COLOURS would lift it to a dark grey) */
+static inline void menu_black(uint16_t c, uint16_t *p, uint16_t *g) { if (s_theme_dark == 2 && c == 0) *p = *g = 0; }
 
 /* ------------------------------------------------------------------------------------------------ */
 /* State                                                                                             */
@@ -1220,6 +1236,7 @@ static void vlcd_present(void)
         uint16_t d = i < 4 ? PAL_GRID[i] : (uint16_t)(((((c >> 11) & 31) * 7 / 8) << 11) | ((((c >> 5) & 63) * 7 / 8) << 5) | ((c & 31) * 7 / 8));
         pal[i] = fx ? s_col_lut[c] : c;
         grid[i] = fx && MENU_GRID_LUT ? s_grid_lut[c] : fx ? s_col_lut[d] : d;
+        menu_black(c, &pal[i], &grid[i]);
     }
 #if TL_MENUSHOT
     if (s_vlcd_direct) { extern int64_t s_mshot_t; s_mshot_t = esp_timer_get_time(); }   /* (the quick menu draws directly) */
@@ -2561,6 +2578,7 @@ static void shotbar_box(int bx, int w, bool pressed, const char *icon, const cha
     for (int i = 0; i < 4; i++) {
         pal[i] = fx ? s_col_lut[PAL[i]] : PAL[i];
         grid[i] = fx && MENU_GRID_LUT ? s_grid_lut[PAL[i]] : fx ? s_col_lut[PAL_GRID[i]] : PAL_GRID[i];
+        menu_black(PAL[i], &pal[i], &grid[i]);
         pal[i] = (uint16_t)((pal[i] >> 8) | (pal[i] << 8)); grid[i] = (uint16_t)((grid[i] >> 8) | (grid[i] << 8));
     }
     for (int yy = 0; yy < SB_H * 3; yy++)
@@ -10419,11 +10437,14 @@ static void brightness_load_apply(void)
         const bool had_look = nvs_get_i32(nvs, "lcdlook", &v) == ESP_OK;
         if (had_look) s_lcd_look = v != 0;
         {   /* the THEME is stored by name (NVS "themename"), so the list can be reordered or grown freely */
-            if (nvs_get_i32(nvs, "darkmode", &v) == ESP_OK) s_theme_dark = v != 0;   /* (DARK MODE, 2026-12-18) */
+            if (nvs_get_i32(nvs, "darkmode", &v) == ESP_OK) s_theme_dark = v >= 0 && v <= 2 ? (int)v : 0;   /* (DARK MODE, 2026-12-18; 2 BLACK) */
+            size_t cl = sizeof s_theme_cust;
+            if (nvs_get_blob(nvs, "themecust", s_theme_cust, &cl) == ESP_OK && cl == sizeof s_theme_cust) s_theme_cust_set = true;
             char tn[24] = ""; size_t tl = sizeof tn;
             if (nvs_get_str(nvs, "themename", tn, &tl) == ESP_OK) {
                 for (int i = 0; i < THEME_N; i++) if (!strcmp(THEMES[i].n, tn)) s_theme = i;
-                if (!strcmp(tn, "DARK")) { s_theme_dark = true; s_theme = THEME_N - 1; }   /* (a 2026-12-18 test build's DARK theme) */
+                if (!strcmp(tn, "CUSTOM") && s_theme_cust_set) s_theme = THEME_N;
+                if (!strcmp(tn, "DARK")) { s_theme_dark = 1; s_theme = THEME_N - 1; }   /* (a 2026-12-18 test build's DARK theme) */
             }
             theme_apply();
         }
@@ -10935,9 +10956,33 @@ static void clock_sync_toggle(void)
     if (s_clock_sync) s_clk_resync = true;        /* (the emulator task puts the board time back) */
     ESP_LOGI(TAG, "CLOCK SYNC for %s: %s", s_audio_file, s_clock_sync ? "ON" : "OFF");
 }
+static void speed_key(char *k, size_t n, const char *filename)
+{
+    snprintf(k, n, "gs%08lx", (unsigned long)rs_fnv((const uint8_t *)filename, strlen(filename)));
+}
+/* GAME SPEED per game (2026-12-24, Discord): kept when changed in the quick menu, put back at the next start (x1 is
+ * not stored) */
+static void game_speed_load(const char *filename)
+{
+    char k[16]; speed_key(k, sizeof k, filename);
+    nvs_handle_t nvs; int32_t v = 1;
+    if (nvs_open("settings", NVS_READONLY, &nvs) == ESP_OK) { nvs_get_i32(nvs, k, &v); nvs_close(nvs); }
+    s_time_warp = (v == 2 || v == 4 || v == 8 || v == GAME_SPEED_MAX) ? (int)v : 1;
+    if (s_time_warp > 1) ESP_LOGI(TAG, "GAME SPEED for %s: x%d (remembered)", filename, s_time_warp);
+}
+static void game_speed_save(void)
+{
+    char k[16]; speed_key(k, sizeof k, s_audio_file);
+    nvs_handle_t nvs;
+    if (nvs_open("settings", NVS_READWRITE, &nvs) == ESP_OK) {
+        if (s_time_warp == 1) nvs_erase_key(nvs, k); else nvs_set_i32(nvs, k, s_time_warp);
+        nvs_commit(nvs); nvs_close(nvs);
+    }
+}
 static void audio_mode_load(const char *filename)
 {
     clock_sync_load(filename);                    /* (the CLOCK SYNC setting comes with every game start too) */
+    game_speed_load(filename);                    /* (and GAME SPEED) */
     snprintf(s_audio_file, sizeof s_audio_file, "%s", filename);
     char k[16]; audio_key(k, sizeof k, filename);
     nvs_handle_t nvs;
@@ -11006,6 +11051,7 @@ static void live_box_draw(const char *l1, const char *r1, const char *l2)
         pal[i] = fx ? s_col_lut[PAL[i]] : PAL[i];
         grid[i] = fx && MENU_GRID_LUT ? s_grid_lut[PAL[i]] : fx ? s_col_lut[PAL_GRID[i]] : PAL_GRID[i];
         if (s_dmc_active) dc_menu_ink(PAL[i], &pal[i], &grid[i]);
+        menu_black(PAL[i], &pal[i], &grid[i]);
         pal[i] = (uint16_t)((pal[i] >> 8) | (pal[i] << 8)); grid[i] = (uint16_t)((grid[i] >> 8) | (grid[i] << 8));
     }
     for (int Y = 0; Y < SH * 3; Y += 14) {
@@ -12254,6 +12300,7 @@ static void sat_slider_draw(int k, int n, int val)
         pal[i] = fx ? s_col_lut[PAL[i]] : PAL[i];
         grid[i] = fx && MENU_GRID_LUT ? s_grid_lut[PAL[i]] : fx ? s_col_lut[PAL_GRID[i]] : PAL_GRID[i];
         if (s_dmc_active) dc_menu_ink(PAL[i], &pal[i], &grid[i]);
+        menu_black(PAL[i], &pal[i], &grid[i]);
         pal[i] = (uint16_t)((pal[i] >> 8) | (pal[i] << 8)); grid[i] = (uint16_t)((grid[i] >> 8) | (grid[i] << 8));
     }
     for (int Y = 0; Y < SH * 3; Y += 14) {           /* 288 x 14 panel rows per strip */
@@ -14386,21 +14433,77 @@ static void quick_menu_body(void)
 
 /* SCREEN sub-menu: saturation, LCD shader, display mode, orientation. */
 /* MENU COLOUR (2026-12-06): B puts a theme on at once (the list redraws in it), C leaves; saved when changed. */
+static void theme_cust_save(void);
 static void theme_pick(void)
 {
     const int start = s_theme;
     int sel = s_theme;
     while (1) {
-        static char rows[THEME_N][24];
-        const char *it[THEME_N];
-        for (int i = 0; i < THEME_N; i++) { snprintf(rows[i], sizeof rows[i], "%s%s", i == s_theme ? "*" : " ", THEMES[i].n); it[i] = rows[i]; }
-        int r = run_list(IC_THEME " THEME", it, THEME_N, sel);
+        static char rows[THEME_N + 1][24];
+        const char *it[THEME_N + 1];
+        for (int i = 0; i <= THEME_N; i++) { snprintf(rows[i], sizeof rows[i], "%s%s", i == s_theme ? "*" : " ", i < THEME_N ? THEMES[i].n : "CUSTOM"); it[i] = rows[i]; }
+        int r = run_list(IC_THEME " THEME", it, THEME_N + 1, sel);
         if (r < 0) break;
+        if (r == THEME_N && !s_theme_cust_set && s_theme < THEME_N) { memcpy(s_theme_cust, THEMES[s_theme].c, sizeof s_theme_cust); s_theme_cust_set = true; theme_cust_save(); }   /* (CUSTOM starts as the theme in use) */
         sel = r; s_theme = r; theme_apply();
     }
     if (s_theme != start) {                       /* saved by name (see settings_load) */
         nvs_handle_t nvs;
-        if (nvs_open("settings", NVS_READWRITE, &nvs) == ESP_OK) { nvs_set_str(nvs, "themename", THEMES[s_theme].n); nvs_commit(nvs); nvs_close(nvs); }
+        if (nvs_open("settings", NVS_READWRITE, &nvs) == ESP_OK) { nvs_set_str(nvs, "themename", s_theme < THEME_N ? THEMES[s_theme].n : "CUSTOM"); nvs_commit(nvs); nvs_close(nvs); }
+    }
+}
+/* THEME > CUSTOM COLOURS (2026-12-24, Discord): the four tones from the swatch grid, applied at once. A tone that would
+ * leave the list text or the highlighted row hard to read is refused (the menus are drawn in these colours). */
+static int lum565(uint16_t c)                     /* relative brightness 0..1000 (sRGB, roughly) */
+{
+    const int r = ((c >> 11) & 31) * 255 / 31, g = ((c >> 5) & 63) * 255 / 63, b = (c & 31) * 255 / 31;
+    #define LIN(v) ((v) * (v) / 255)              /* (gamma 2 is close enough here) */
+    return (LIN(r) * 2126 + LIN(g) * 7152 + LIN(b) * 722) / 2550;
+    #undef LIN
+}
+static bool readable(uint16_t a, uint16_t b, int min10)   /* contrast ratio at least min10 / 10 */
+{
+    int la = lum565(a) + 50, lb = lum565(b) + 50;
+    if (la < lb) { int t = la; la = lb; lb = t; }
+    return la * 10 >= lb * min10;
+}
+static void theme_cust_save(void)
+{
+    nvs_handle_t nvs;
+    if (nvs_open("settings", NVS_READWRITE, &nvs) == ESP_OK) { nvs_set_blob(nvs, "themecust", s_theme_cust, sizeof s_theme_cust); nvs_commit(nvs); nvs_close(nvs); }
+}
+static void theme_custom_edit(void)
+{
+    static const char *const TONE[4] = { "BACKGROUND", "FADED TEXT", "TEXT", "HIGHLIGHT" };
+    int sel = 0;
+    while (1) {
+        const char *it[5];
+        for (int i = 0; i < 4; i++) { it[i] = TONE[i]; XPAL[XCP0 + i - 4] = s_theme_cust[i]; }
+        it[4] = "DONE";
+        s_list_swatch = 4; s_list_swatch_two = false;
+        int r = run_list(IC_THEME " CUSTOM", it, 5, sel);
+        s_list_swatch = 0;
+        if (r < 0 || r == 4) return;
+        sel = r;
+        int k = cpal_swatch_pick(TONE[r], s_theme_cust[r]);
+        if (k < 0) continue;
+        uint16_t t[4]; memcpy(t, s_theme_cust, sizeof t);
+        t[r] = CPAL_SWATCH[k];
+        /* list rows: faded text on the background (the built-in themes 1.5-1.7); the highlighted row: text on the bar (6.7+) */
+        const bool fade_ok = readable(t[1], t[0], 14), text_ok = readable(t[2], t[3], 30);
+        if (!fade_ok || !text_ok) {
+            vlcd_clear(0); vlcd_title(IC_THEME " CUSTOM");
+            vlcd_text_small_center(56, "THAT COLOUR WOULD MAKE", 2);
+            vlcd_text_small_center(67, "THE MENUS HARD TO READ.", 2);
+            vlcd_text_small_center(84, !fade_ok ? "FADED TEXT AND BACKGROUND" : "TEXT AND HIGHLIGHT", 1);
+            vlcd_text_small_center(95, "ARE TOO CLOSE.", 1);
+            vlcd_text_center(134, "C:BACK", 1);
+            vlcd_clock(); vlcd_present();
+            while (!(keys_poll() & 6)) vTaskDelay(pdMS_TO_TICKS(10));
+            continue;
+        }
+        memcpy(s_theme_cust, t, sizeof t); s_theme_cust_set = true;
+        theme_apply(); theme_cust_save();
     }
 }
 
@@ -14499,21 +14602,29 @@ static void menus_menu(void)
 {
     int sel = 0;
     while (1) {
-        char mb[24], lo[24], th[24], dm[24], ro[24];
+        char mb[24], lo[24], th[24], dm[24], ro[24], cc[24];
         static const char *const MB[6] = { "PLAIN", "LIGHT", "DARK", "LINED", "MID", "LINE" };
         static const char *const LO[3] = { "ROLL", "SPIN", "PET" };
         static const char *const RO[4] = { "OLDEST", "NEWEST", "A-Z", "MOST PLAYED" };
-        list_item(th, sizeof th, IC_THEME " THEME", THEMES[s_theme].n);
-        list_item(dm, sizeof dm, IC_MOON " DARK MODE", s_theme_dark ? "ON" : "OFF");
+        list_item(th, sizeof th, IC_THEME " THEME", s_theme < THEME_N ? THEMES[s_theme].n : "CUSTOM");
+        list_item(cc, sizeof cc, IC_CHILD " CUSTOM COLOURS", ">");   /* (indented: part of THEME, while it is CUSTOM) */
+        static const char *const DM[3] = { "OFF", "ON", "BLACK" };
+        list_item(dm, sizeof dm, IC_MOON " DARK MODE", DM[s_theme_dark]);
         list_item(mb, sizeof mb, IC_MENUBAR " MENU BAR", MB[s_menu_bar]);
         list_item(lo, sizeof lo, IC_LOADING " LOADING", LO[s_loader]);
         list_item(ro, sizeof ro, IC_ORDER " SORT", RO[s_rom_order]);   /* (2026-12-22, owner: was ROM ORDER in GAME LIST; "LIST ORDER" + "MOST PLAYED" is too wide) */
-        const char *const items[5] = { th, dm, mb, lo, ro };
-        int r = run_list(IC_MENUBAR " MENUS", items, 5, sel);
-        if (r < 0) return;
-        sel = r;
+        const char *items[6]; int id[6], n = 0;
+        items[n] = th; id[n++] = 0;
+        if (s_theme == THEME_N) { items[n] = cc; id[n++] = 5; }
+        items[n] = dm; id[n++] = 1; items[n] = mb; id[n++] = 2; items[n] = lo; id[n++] = 3; items[n] = ro; id[n++] = 4;
+        if (sel >= n) sel = n - 1;
+        int k = run_list(IC_MENUBAR " MENUS", items, n, sel);
+        if (k < 0) return;
+        sel = k;
+        const int r = id[k];
         if (r == 0) theme_pick();
-        else if (r == 1) { s_theme_dark = !s_theme_dark; theme_apply(); save_flag("darkmode", s_theme_dark); }
+        else if (r == 5) theme_custom_edit();
+        else if (r == 1) { s_theme_dark = (s_theme_dark + 1) % 3; theme_apply(); save_flag("darkmode", s_theme_dark); }   /* OFF -> ON -> BLACK */
         else if (r == 2) { static const int NEXT[6] = { 2, 3, 1, 4, 5, 0 };   /* DARK -> LIGHT -> LINED -> MID -> LINE -> PLAIN -> DARK */
                            s_menu_bar = NEXT[s_menu_bar]; save_flag("menubar", s_menu_bar); }
         else if (r == 3) loader_pick();
@@ -14588,7 +14699,8 @@ static bool game_menu(void)      /* true: close the quick menu too (BUMP) */
         sel = r;
         switch (ids[r]) {
         case G_AUDIO: s_title_right = "THIS GAME"; audio_pick(); s_title_right = NULL; break;
-        case G_SPEED: s_time_warp = s_time_warp >= GAME_SPEED_MAX ? 1 : s_time_warp >= 8 ? GAME_SPEED_MAX : s_time_warp * 2; break;   /* x1 x2 x4 x8 MAX: also ages the pet */
+        case G_SPEED: s_time_warp = s_time_warp >= GAME_SPEED_MAX ? 1 : s_time_warp >= 8 ? GAME_SPEED_MAX : s_time_warp * 2;   /* x1 x2 x4 x8 MAX: also ages the pet */
+                      game_speed_save(); break;
         case G_FAST: if (s_cls) cls_off_step(); else fast_menus_toggle(); break;
         case G_CLOCK: clock_sync_toggle(); break;
         case G_BUTTONS: flip_toggle(); break;
