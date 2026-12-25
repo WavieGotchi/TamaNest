@@ -1968,12 +1968,14 @@ static bool mix_away(Emu *e, const MixPet *m)
         { 0x02112d78, 0x02124372, 0x4edc },   /* Spacy */
         { 0x02131190, 0x0214290c, 0x4ed8 },   /* Gift */
     };
-    if (mix_room(e, m)) return false;
+    /* (2026-12-25, owner: the bars came and went in arcade games) the room flag is on inside the game corner's games
+     * too (Sanrio's Gudetama Catch, Mac), so it no longer overrides the outing call: away = inside one of the calls. Back
+     * home the slot is overwritten at once (icon menu address, then other values). */
     for (size_t i = 0; i < sizeof MENU / sizeof MENU[0]; i++) if (MENU[i].reset == m->reset) {
         const uint32_t w = mem_read32(e, MENU[i].slot), b = MENU[i].menu;
         return w == b + 0x1ae || w == b + 0x226 || w == b + 0x256;
     }
-    return true;
+    return !mix_room(e, m);
 }
 static bool pet_now(PetNow *o)
 {
