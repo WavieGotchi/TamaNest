@@ -693,6 +693,7 @@ static const char *mix_edition(uint32_t rv)
     case 0x02119334u: return "20TH ANNIV.";
     case 0x0211D2D8u: return "SANRIO";
     case 0x0211C794u: return "DREAM";
+    case 0x0211DC7Cu: return "DREAM";       /* (2026-12-25) a later Dream firmware (a player's "purple" Dream): same pet data, code moved */
     case 0x02131190u: return "GIFT";
     default: return NULL;
     }
@@ -1961,6 +1962,7 @@ static bool mix_away(Emu *e, const MixPet *m)
     static const struct { uint32_t reset, menu, slot; } MENU[] = {
         { 0x02119334, 0x0212a9ac, 0x4edc },   /* 20th */
         { 0x0211c794, 0x0212e016, 0x4edc },   /* Dream */
+        { 0x0211dc7c, 0x0212f4fe, 0x4edc },   /* Dream, later firmware (the same calls, code moved) */
         { 0x02112d94, 0x0212438e, 0x4edc },   /* Melody */
         { 0x0211d2d8, 0x0212ea9c, 0x4edc },   /* Sanrio */
         { 0x02112d78, 0x02124372, 0x4edc },   /* Spacy */
