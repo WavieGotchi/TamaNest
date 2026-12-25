@@ -1042,15 +1042,17 @@ bool unsp_device::draw_numbered(){
 }
 
 // The pairs use the same services with different table layouts.
-// DMC 1 Monster Hunter, 2 Godzilla, 3 Xros Wars. PenC 4 Godzilla, 5 Saiyu/Toho.
+// DMC 1 Monster Hunter, 2 Godzilla, 3 Xros Wars. PenC 4 Godzilla, 5 Saiyu/Toho, 6 Celestial/Astral.
 uint16_t unsp_device::relocate_ram(uint16_t v) const {
     const bool x=callset==3;
     if(pendulum){
         if(!callset)return v;
         if(callset==5)return v>=0xd21 && v<=0xd3f ? v+5 : v;
-        if(v>=0x85e && v<=0x861)return v+0x68;
-        if(v>=0xca0 && v<=0xcdf)return v+0x68;
-        if(v>=0xd21 && v<=0xd3f)return v+0x73;
+        // PenC 8/9 keep the large display buffer, but each partner is one
+        // word shorter. The debug and shake timers form a separate block.
+        if((v>=0x85e && v<=0x861) || (v>=0xca0 && v<=0xcdf))
+            return v+(callset==6 ? 0x5e : 0x68);
+        if(v>=0xd21 && v<=0xd3f)return v+(callset==6 ? 0x68 : 0x73);
         return v;
     }
     // Xros separates the 0/1/2 volume setting from the forced alert flag.
@@ -1068,12 +1070,13 @@ bool unsp_device::collab_call(uint16_t &v) {
     const bool x=callset==3;
     auto sp=m_core->m_r[REG_SP]&65535;
     if(pendulum){
-        if(v==(callset==4 ? 0x4f9a : 0x4e8f)){
-            paint(*static_cast<Gpce4*>(m_bus),callset==4 ? 3 : 1,read16(sp+1),read16(sp+2));
+        const bool bytes=penc_byte_sprites();
+        if(v==(bytes ? 0x4f9a : 0x4e8f)){
+            paint(*static_cast<Gpce4*>(m_bus),bytes ? 3 : 1,read16(sp+1),read16(sp+2));
             return true;
         }
-        if(callset==4 && v==0x4e8f){v=0x49db;return false;}
-        if(callset==4 && v>=0x539d)v-=0x15f;
+        if(bytes && v==0x4e8f){v=0x49db;return false;}
+        if(bytes && v>=0x539d)v-=0x15f;
         return false;
     }
     if((!x&&v==0x4e80)||(x&&v==0x4f91)){
@@ -1183,7 +1186,7 @@ bool unsp_device::silent_service(){
     auto &s=*m_core;auto r=s.m_r;
     const unsigned sp=r[REG_SP];
     if(s.m_sirq || s.m_icount<32 || sp<0xe00 || sp>0xfff ||
-       m_ram[pendulum ? (callset==4 ? 0xd09 : 0xca1) : callset ? relocate_ram(0xc8c) : 0xc8c])return false;
+       m_ram[pendulum ? relocate_ram(0xca1) : callset ? relocate_ram(0xc8c) : 0xc8c])return false;
     m_ram[sp]=uint16_t(r[REG_BP]);
     r[REG_SP]=sp-3;
     r[REG_BP]=sp-2;

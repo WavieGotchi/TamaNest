@@ -390,7 +390,7 @@ struct Gpce4 : public UnspBus {
         // Level 0 normally stops PWM. The alert override is separate.
         if (!(m_io_ctrl & 8) && !xros_out) {
             if (!m_cpu || !m_cpu->pendulum) return 0;
-            const unsigned vol = m_cpu->callset == 4 ? 0xd14 : 0xcac;
+            const unsigned vol = m_cpu->relocate_ram(0xcac);
             if (!ram[vol] && !ram[vol-1]) return 0;
         }
         const int s = int(int16_t(m_timerb_raw));

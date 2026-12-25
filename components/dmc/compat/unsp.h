@@ -219,6 +219,8 @@ public:
     bool pendulum = false;
     uint32_t blit_pc = 0, band_pc = 0, wait_pc = 0, random_pc=0;
     uint32_t callset=0;
+    // PenC Godzilla and the PenC 8/9 call the byte-indexed renderer.
+    bool penc_byte_sprites() const { return pendulum && (callset==4 || callset==6); }
     uint16_t tick_addr=0x850;
     uint16_t relocate_ram(uint16_t addr) const;
     bool draw_numbered();
