@@ -164,7 +164,53 @@ static inline int nbt_f(int v, uint32_t h0) { tc_prof.nb_cyc += esp_cpu_get_cycl
 /* A call to T: in replace mode the Plus Color pixel routine is computed natively (r4 = result, its
  * cycles charged, execution continues after the call); otherwise the call happens as usual. In verify
  * mode the native result is remembered and compared when the real routine returns (see c0misc ret). */
+/* (2026-12-25) the compiler's unsigned divide (r6 / r7: quotient r4, remainder r5 and r6, r7 = divisor >> 1, flags Z),
+ * the shift-subtract loop the M!X calls all the time (Sanrio's Gudetama game: ~30% of the board's time). Done in C with
+ * the same registers, flags, stack word and cycle count (1 word = 1 cycle), and only when no event falls inside it, so
+ * the game cannot tell. Found by its 21 instruction words in the first 64 KB of the ROM (M!X: 0x2000f46). */
+uint32_t tc_udiv_n; int tc_udiv_on = 1;
+static const void *udv_key; static uint32_t udv_pc;
+static __attribute__((noinline)) uint32_t udiv_find(Emu *e)
+{
+    static const uint16_t P[21] = { 0x6c15, 0x6c04, 0x2a67, 0x120e, 0x6805, 0x180c, 0x6807, 0x0c0a, 0x8c17, 0x8c15, 0x1ef8,
+                                    0x2a76, 0x1403, 0x2676, 0x3654, 0x8815, 0x8817, 0x6805, 0x1af9, 0x2e65, 0x0640 };
+    const uint8_t *b = e->rom_src[0];
+    if (b == udv_key) return udv_pc;
+    udv_key = b; udv_pc = 0;
+    if (!b || !tc_is_mix(e)) return 0;
+    for (uint32_t o = 0; o + 42 <= 0x10000u; o += 2) {
+        if ((b[o] | b[o + 1] << 8) != P[0]) continue;
+        int k = 1;
+        while (k < 21 && (b[o + 2 * k] | b[o + 2 * k + 1] << 8) == P[k]) k++;
+        if (k == 21) { udv_pc = 0x2000000u + o; break; }
+    }
+    return udv_pc;
+}
+static inline uint32_t udiv_words(uint32_t *q)   /* the loop as the game runs it; returns the words executed */
+{
+    uint32_t r4 = 0, r5 = 1, r6 = q[6], r7 = q[7], w = 2;
+    for (;;) {
+        w += 2; if (r7 >= r6) break;
+        w += 2; if (r5 == 0) break;
+        w += 2; if ((int32_t)r7 < 0) break;
+        w += 3; r7 <<= 1; r5 <<= 1;
+    }
+    for (;;) {
+        w += 2; if (r5 == 0) break;
+        w += 2; if (r6 >= r7) { w += 2; r6 -= r7; r4 |= r5; }
+        w += 2; r5 >>= 1; r7 >>= 1;
+    }
+    w += 2;
+    q[4] = r4; q[5] = r6; q[6] = r6; q[7] = r7;
+    return w;
+}
 #define DO_CALL(T) do { uint32_t _t = (T), _res, _cyc, _ret; int _known; \
+        if (udv && _t == udv && !chk && !e->pending_irq) { \
+            uint32_t _rr[8]; _rr[6] = r[6]; _rr[7] = r[7]; \
+            uint32_t _w = udiv_words(_rr) * (uint32_t)KW; \
+            if (left >= (int32_t)_w) { uint32_t _s = sp; PUSH(pc); sp = _s; \
+                r[4] = _rr[4]; r[5] = _rr[5]; r[6] = _rr[6]; r[7] = _rr[7]; fl = 4; left -= (int32_t)_w; tc_udiv_n++; break; } \
+        } \
         if (mix_addr && _t==0x710u && (pc==0x9deu || pc==0x964u || mix_direct_call(e,mix_addr,pc))) { \
             tc_hle.calls++; \
             if (mix_get(e,mix_addr,r[6],r[7],&_res,&_cyc)) { \
@@ -401,7 +447,8 @@ void IRAM_ATTR tc_turbo(Emu *e, uint64_t ziel)
     static uint32_t hle_draw_n;
     const int32_t KW = tc_cyc_word;   /* (2026-12-11) clock cycles per 16-bit instruction word: 1, Plus Color 2 */
     const uint32_t mix_addr = tc_hle_mode && tc_is_mix(e) && KW==1 ? mix_layout(e) : 0;
-    const int hle_ok = tc_hle_mode && !tc_is_mix(e) ? hle_sig_ok(e) : 0;   /* engine kind: 0 none, 1 Plus Color, 2+ version 2 */
+    const int hle_ok = tc_hle_mode && !tc_is_mix(e) ? hle_sig_ok(e) : 0;
+    const uint32_t udv = mix_addr && tc_udiv_on ? udiv_find(e) : 0;   /* (2026-12-25) native unsigned divide, M!X */   /* engine kind: 0 none, 1 Plus Color, 2+ version 2 */
 
     if (e->halted || e->stopped) goto L_out;
     chk = 0;

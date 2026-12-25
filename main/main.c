@@ -6917,6 +6917,7 @@ static void emu_task(void *arg)
                      (unsigned long)tc_prof.nb_skips);
             irl_log();
 #if TL_DEVLOG
+            { extern uint32_t tc_udiv_n; static uint32_t udiv0; if (tc_udiv_n != udiv0) ESP_LOGI(TAG, "native divides: %lu", (unsigned long)(tc_udiv_n - udiv0)); udiv0 = tc_udiv_n; }
             if (!s_pet_asleep && s_dg_ccyc > 240000000ull / 4) { /* (2026-12-20) where the ESP time inside the emulator goes */
                 extern uint32_t tc_irqwait_n, tc_irqwait_irq;
                 static uint32_t iw_n0, iw_i0;
