@@ -693,7 +693,7 @@ static const char *mix_edition(uint32_t rv)
     case 0x02119334u: return "20TH ANNIV.";
     case 0x0211D2D8u: return "SANRIO";
     case 0x0211C794u: return "DREAM";
-    case 0x0211DC7Cu: return "DREAM";       /* (2026-12-25) a later Dream firmware (a player's "purple" Dream): same pet data, code moved */
+    case 0x0211DC7Cu: return "DREAM PURPLE";     /* (2026-12-25) a later Dream firmware (a player's "purple" Dream): same pet data, code moved */
     case 0x02131190u: return "GIFT";
     default: return NULL;
     }
