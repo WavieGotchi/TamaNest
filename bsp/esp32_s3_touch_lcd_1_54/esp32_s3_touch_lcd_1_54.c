@@ -328,6 +328,68 @@ bool bsp_r02_frame_end(int x0,int y0,int x1,int y1,bool native_pixels)
     xSemaphoreGive(s_draw_mtx);
     return ok;
 }
+static void lcd_native_strip(const void *ctx, uint16_t *out, int x0, int y, int width, int n)
+{
+    const uint16_t *frame = ctx;
+    for (int j = 0; j < n; j++) {
+        const uint16_t *src = frame + (y + j) * PW + x0;
+        uint16_t *dst = out + j * width;
+        for (int x = 0; x < width; x++) dst[x] = __builtin_bswap16(src[x]);
+    }
+}
+bool bsp_lcd_present_native(const uint16_t *frame, const bsp_lcd_rect_t *areas, unsigned count)
+{
+    if (count && !frame) return false;
+    return bsp_lcd_present_strips(areas, count, lcd_native_strip, frame);
+}
+
+/* Both native sources use the existing queue, exclusion and two DMA strips.
+ * Render the next strip while the panel consumes the previous one. */
+bool bsp_lcd_present_strips(const bsp_lcd_rect_t *areas, unsigned count, bsp_lcd_strip_fn fill, const void *ctx)
+{
+    if (!count) return true;
+    if (!fill || !areas) return false;
+    for (unsigned i = 0; i < count; i++) {
+        const bsp_lcd_rect_t a = areas[i];
+        if (a.x0 >= a.x1 || a.x1 > PW || a.y0 >= a.y1 || a.y1 > PW ||
+            ((a.x1 - a.x0) & 1)) return false;
+    }
+
+    bsp_r02_frame_begin();
+    int k = 0;
+    bool ok = true;
+    for (unsigned i = 0; i < count && ok; i++) {
+        const bsp_lcd_rect_t a = areas[i];
+        const int width = a.x1 - a.x0, rows = (PW * STRIP_ROWS) / width;
+        for (int y = a.y0; y < a.y1; y += rows) {
+            const int n = a.y1 - y < rows ? a.y1 - y : rows;
+            xSemaphoreTake(s_free, portMAX_DELAY);
+            uint16_t *out = s_buf[k];
+            k ^= 1;
+            fill(ctx, out, a.x0, y, width, n);
+            __atomic_add_fetch(&s_pending, 1, __ATOMIC_SEQ_CST);
+            if (real_draw(a.x0, y, a.x1, y + n, out) != ESP_OK) {
+                strip_lost();
+                ok = false;
+                break;
+            }
+            /* While SPI reads the strip, mirror its pixels for rotation and
+             * later partial LVGL draws. Never read the mirror back to scale. */
+            typedef uint32_t PixelPair __attribute__((__may_alias__));
+            for (int j = 0; j < n; j++) {
+                const uint16_t *src = out + j * width;
+                PixelPair *dst = (PixelPair *)(void *)s_shadow + (y + j) * VW + a.x0;
+                for (int x = 0; x < width; x++) {
+                    uint32_t pair = (uint32_t)src[x] * 0x10001u;
+                    dst[x] = dst[x + PW] = pair;
+                }
+            }
+        }
+    }
+    r02_dma_drain();
+    xSemaphoreGive(s_draw_mtx);
+    return ok;
+}
 static esp_err_t vp_reset(esp_lcd_panel_t *p) { (void)p; return ESP_OK; }
 static esp_err_t vp_init(esp_lcd_panel_t *p) { (void)p; return ESP_OK; }
 static esp_err_t vp_del(esp_lcd_panel_t *p) { (void)p; return ESP_OK; }

@@ -1,4 +1,6 @@
 #pragma once
+#include <stdbool.h>
+#include <stdint.h>
 #include "esp_lcd_types.h"
 /* TamaNest: the 1.54-inch board shows TamaNest's 480 x 480 screen on its 240 x 240 panel (each 2 x 2 block averaged,
  * see esp32_s3_touch_lcd_1_54.c), so the rest of TamaNest draws exactly as on the AMOLED board. */
@@ -27,6 +29,13 @@ typedef enum {
 esp_err_t bsp_display_new(const bsp_display_config_t *config, esp_lcd_panel_handle_t *ret_panel, esp_lcd_panel_io_handle_t *ret_io);
 esp_err_t bsp_display_brightness_init(void);
 esp_err_t bsp_display_rotation_set(bsp_display_rotation_t rotation);
+/* Synchronous 240x240 host-order RGB565. Half-open bounds, even widths. */
+typedef struct { uint8_t x0, y0, x1, y1; } bsp_lcd_rect_t;
+bool bsp_lcd_present_native(const uint16_t *frame, const bsp_lcd_rect_t *areas, unsigned count);
+/* Synchronous producer for physical strips. Fill all width*height pixels
+ * in panel byte order. The driver owns the buffer and the display lock. */
+typedef void (*bsp_lcd_strip_fn)(const void *ctx, uint16_t *out, int x, int y, int width, int height);
+bool bsp_lcd_present_strips(const bsp_lcd_rect_t *areas, unsigned count, bsp_lcd_strip_fn fill, const void *ctx);
 esp_err_t bsp_display_brightness_set(int brightness_percent);
 int bsp_display_brightness_get(void);
 esp_err_t bsp_display_backlight_on(void);
