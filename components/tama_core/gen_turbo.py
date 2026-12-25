@@ -232,10 +232,11 @@ static inline int nbt_f(int v, uint32_t h0) { tc_prof.nb_cyc += esp_cpu_get_cycl
  * cycles charged, execution continues after the call); otherwise the call happens as usual. In verify
  * mode the native result is remembered and compared when the real routine returns (see c0misc ret). */
 /* (2026-12-25) the compiler's unsigned divide (r6 / r7: quotient r4, remainder r5 and r6, r7 = divisor >> 1, flags Z),
- * the shift-subtract loop the M!X calls all the time (Sanrio's Gudetama game: ~30% of the board's time). Done in C with
- * the same registers, flags, stack word and cycle count (1 word = 1 cycle), and only when no event falls inside it, so
- * the game cannot tell. Found by its 21 instruction words in the first 64 KB of the ROM (M!X: 0x2000f46). */
-uint32_t tc_udiv_n; int tc_udiv_on = 1;
+ * with its signed-divide and remainder wrappers, which the M!X calls all the time (Sanrio's Gudetama game: ~30% of the
+ * board's time). Done in C with the same registers, flags, stack words and cycle count (1 word = 1 cycle). A division can
+ * run past the next 256-cycle timer step (the step then happens right after it, like the native get-pixel);
+ * the wrappers' extra words are counted as the game runs them. Found by its 21 instruction words in the first 64 KB of the ROM (M!X: 0x2000f46). */
+uint32_t tc_udiv_n; int tc_udiv_on = 1, tc_udiv_strict;   /* (strict: only when no event falls inside - the Mac's exact A/B check) */
 static const void *udv_key; static uint32_t udv_pc;
 static __attribute__((noinline)) uint32_t udiv_find(Emu *e)
 {
@@ -249,7 +250,17 @@ static __attribute__((noinline)) uint32_t udiv_find(Emu *e)
         if ((b[o] | b[o + 1] << 8) != P[0]) continue;
         int k = 1;
         while (k < 21 && (b[o + 2 * k] | b[o + 2 * k + 1] << 8) == P[k]) k++;
-        if (k == 21) { udv_pc = 0x2000000u + o; break; }
+        if (k < 21) continue;
+        /* the signed divide right after it (0x2a) and the unsigned remainder (0x50): checked too, or none is used */
+        static const uint16_t S[19] = { 0x0200, 0x6c00, 0x6806, 0x0a04, 0x7bf6, 0x6016, 0x7bf0, 0x6807, 0x0a04, 0x7bf7,
+                                        0x6017, 0x7bf0, 0x1cdf, 0x6800, 0x1803, 0x7bf4, 0x6014, 0x0240, 0x0640 };
+        static const uint16_t M[5] = { 0xdff8, 0xdfff, 0x1cd6, 0x2e54, 0x0640 };
+        if (o + 0x50 + 10 > 0x10000u) break;
+        int ks = 0, km = 0;
+        while (ks < 19 && (b[o + 0x2a + 2 * ks] | b[o + 0x2a + 2 * ks + 1] << 8) == S[ks]) ks++;
+        while (km < 5 && (b[o + 0x50 + 2 * km] | b[o + 0x50 + 2 * km + 1] << 8) == M[km]) km++;
+        if (ks == 19 && km == 5) udv_pc = 0x2000000u + o;
+        break;
     }
     return udv_pc;
 }
@@ -271,13 +282,26 @@ static inline uint32_t udiv_words(uint32_t *q)   /* the loop as the game runs it
     q[4] = r4; q[5] = r6; q[6] = r6; q[7] = r7;
     return w;
 }
-#define DO_CALL(T) do { uint32_t _t = (T), _res, _cyc, _ret; int _known; \
-        if (udv && _t == udv && !chk && !e->pending_irq) { \
-            uint32_t _rr[8]; _rr[6] = r[6]; _rr[7] = r[7]; \
-            uint32_t _w = udiv_words(_rr) * (uint32_t)KW; \
-            if (left >= (int32_t)_w) { uint32_t _s = sp; PUSH(pc); sp = _s; \
-                r[4] = _rr[4]; r[5] = _rr[5]; r[6] = _rr[6]; r[7] = _rr[7]; fl = 4; left -= (int32_t)_w; tc_udiv_n++; break; } \
+#define DO_CALL(T) do { __label__ _udv_skip; uint32_t _t = (T), _res, _cyc, _ret; int _known; \
+        if (udv && (_t == udv || _t == udv + 0x2au || _t == udv + 0x50u) && !chk && !e->pending_irq) { \
+            uint32_t _rr[8], _f = 4, _w, _s = sp; _rr[6] = r[6]; _rr[7] = r[7]; \
+            if (_t == udv) _w = udiv_words(_rr); \
+            else if (_t == udv + 0x50u) { _w = 3 + udiv_words(_rr) + 2; _rr[4] = _rr[5]; } \
+            else { const uint32_t _neg = ((_rr[6] >> 31) ^ (_rr[7] >> 31)) ? 0xFFFFFFFFu : 0; \
+                _w = 2 + 2 + ((_rr[6] >> 31) ? 3 : 0) + 2 + ((_rr[7] >> 31) ? 3 : 0) + 1; \
+                if (_rr[6] >> 31) _rr[6] = 0u - _rr[6]; \
+                if (_rr[7] >> 31) _rr[7] = 0u - _rr[7]; \
+                _w += udiv_words(_rr) + 2 + 2; \
+                if (_neg) { const uint32_t _q = _rr[4], _x = ~_q, _v = _x + 1u; _w += 2; _rr[4] = _v; \
+                    _f = ((_v >> 31) << 3) | ((uint32_t)(_v == 0) << 2) | ((uint32_t)(_x == 0x7FFFFFFFu) << 1) | (uint32_t)(_x == 0xFFFFFFFFu); } } \
+            if (tc_udiv_strict && left < (int32_t)(_w * (uint32_t)KW)) goto _udv_skip; \
+            PUSH(pc); \
+            if (_t == udv + 0x50u) PUSH(udv + 0x56u); \
+            else if (_t != udv) { PUSH(r[0]); PUSH(udv + 0x44u); } \
+            sp = _s; r[4] = _rr[4]; r[5] = _rr[5]; r[6] = _rr[6]; r[7] = _rr[7]; fl = _f; \
+            left -= (int32_t)(_w * (uint32_t)KW); tc_udiv_n++; break; \
         } \
+        _udv_skip: \
         if (mix_addr && _t==0x710u && (pc==0x9deu || pc==0x964u || mix_direct_call(e,mix_addr,pc))) { \
             tc_hle.calls++; \
             if (mix_get(e,mix_addr,r[6],r[7],&_res,&_cyc)) { \
