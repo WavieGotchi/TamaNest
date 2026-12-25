@@ -7262,7 +7262,8 @@ static bool ezgrow_eligible(int stage)
     if (mix_pet) {
         if (stage<1 || stage>3 || s_time_warp!=1 || mix_now_busy()) return false;
         if (!mix_at_home(s_emu,mix_pet) || eg_read(0x52,1)!=stage) { ezgrow_why=2; return false; }
-        if (s_emu->a0ram[mix_pet->sleep]==4) { ezgrow_why=5; return false; }
+        /* (2026-12-25) no sleep check: the byte used before (mix_pet->sleep == 4) reads 4 on wide-awake babies in all six
+         * editions (checked on the Mac). A pet that cannot evolve now gets its age put back after 60 s (ezgrow_undo). */
         if ((eg_read(0x0c,1)&0x80) || (uint32_t)eg_read(0x1c,4)>=EG_AGE[stage]) {
             ezgrow_why=6; return false;
         }
