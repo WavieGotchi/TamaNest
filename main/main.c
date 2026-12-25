@@ -11826,6 +11826,7 @@ static void cls_idx_save(void)
     if (fclose(f) != 0) ok = false;
     if (ok) { remove(CLS_IDX_PATH); rename(CLS_IDX_PATH ".tmp", CLS_IDX_PATH); } else remove(CLS_IDX_PATH ".tmp");
 }
+static void cls_sort(ClsRom *out, int n);
 static int cls_scan(ClsRom *out, int max)
 {
     const int64_t scan_t0 = esp_timer_get_time(); int scan_read = 0;
@@ -11943,7 +11944,15 @@ static int cls_scan(ClsRom *out, int max)
         snprintf(s_dm_path[v], sizeof s_dm_path[v], "/sdcard/roms/%s%s%s", out[i].dir, out[i].dir[0] ? "/" : "", out[i].file);
         s_dm_crc[v] = c; s_dm_size[v] = out[i].ci->size;
     }
-    /* SETTINGS > ROM ORDER, as in COLOUR TMGC: oldest first / newest first (same year: the table's order) / A-Z */
+    cls_sort(out, n);
+    cls_idx_save();
+    ESP_LOGI(TAG, "Classic list: %d game(s) in %lld ms (%d file(s) read)", n, (esp_timer_get_time() - scan_t0) / 1000, scan_read);
+    return n;
+}
+/* SETTINGS > MENUS > SORT, as in COLOUR TMGC: oldest first / newest first (same year: the table's order) / A-Z / most
+ * played / recent (2026-12-25: also after each game, so a game just played moves up at once) */
+static void cls_sort(ClsRom *out, int n)
+{
     if (s_rom_order == 3) for (int i = 0; i < n; i++) out[i].secs = play_secs(out[i].file);
     if (s_rom_order == 4) for (int i = 0; i < n; i++) out[i].secs = played_at(out[i].file);
     for (int i = 1; i < n; i++)
@@ -11959,9 +11968,6 @@ static int cls_scan(ClsRom *out, int max)
             if (c <= 0) break;
             ClsRom t = out[j]; out[j] = out[j - 1]; out[j - 1] = t;
         }
-    cls_idx_save();
-    ESP_LOGI(TAG, "Classic list: %d game(s) in %lld ms (%d file(s) read)", n, (esp_timer_get_time() - scan_t0) / 1000, scan_read);
-    return n;
 }
 /* (2026-12-22, owner) CLASSIC DIGIMON: the Digimon toys (virtual pets V1-V4 and their patches, D-Tector, D-Power) have
  * their own home menu item; CLASSIC TMGC keeps everything else. */
@@ -12072,6 +12078,7 @@ static void classic_menu(int grp)
     static EXT_RAM_BSS_ATTR ClsRom roms[64];   /* (was 24: the 25th classic was left out, 2026-12-13) */
     int n = cls_scan_cached(false);
     memcpy(roms, s_cls_cache, (size_t)n * sizeof roms[0]);
+    cls_sort(roms, n);                         /* (2026-12-25: the cached list keeps the order from its scan - RECENT changes) */
     {   int k = 0;                                 /* only this menu's games */
         for (int i = 0; i < n; i++) if (cls_group(roms[i].ci) == grp) { if (k != i) roms[k] = roms[i]; k++; }
         n = k;
@@ -12098,6 +12105,11 @@ static void classic_menu(int grp)
     static EXT_RAM_BSS_ATTR char csub[64][64], ctwo[64][96], cbase[64][24], cfam[64][32];
     static int sel_[3];
     int *const selp = &sel_[grp]; int sel = *selp;
+    static int fam_open_[3] = { -1, -1, -1 };          /* after a game from a family: back to that family's list */
+    int *const famp = &fam_open_[grp];
+    static int sub_sel, sub_of = -1;
+    char want[64] = "";                            /* (2026-12-25) the game just played, after the list was sorted again */
+    while (1) {
     /* (2026-12-16, owner: "group our classic games same as the colours, P1s all together") a family = the same
      * name without its language: P1, P1 JAPAN, P1 EN and P1 JAPAN EN are P1; DIGIMON V1, V1 JP and V1 EN are DIGIMON V1 */
     for (int i = 0; i < n; i++) {
@@ -12110,6 +12122,23 @@ static void classic_menu(int grp)
                 if (L > T && !strcmp(cbase[i] + L - T, TAG_[t])) { cbase[i][L - T] = 0; cut = true; }
             }
         }
+    }
+    if (want[0]) {                                 /* RECENT / MOST PLAYED: keep the cursor on the game just played */
+        int w = -1;
+        for (int i = 0; i < n; i++) if (!strcmp(roms[i].file, want)) w = i;
+        if (w >= 0) {
+            int first = w; for (int i = 0; i < w; i++) if (!strcmp(cbase[i], cbase[w])) { first = i; break; }
+            int row = 0, pos = 0; bool seen[64] = { false };
+            for (int i = 0; i < n && i < first; i++) {
+                if (seen[i]) continue;
+                for (int j = i; j < n; j++) if (!strcmp(cbase[j], cbase[i])) seen[j] = true;
+                row++;
+            }
+            sel = *selp = row;
+            for (int j = first; j < w; j++) if (!strcmp(cbase[j], cbase[first])) pos++;
+            if (*famp >= 0) { *famp = first; sub_of = first + 1000 * grp; sub_sel = pos; }
+        }
+        want[0] = 0;
     }
     while (1) {
         /* (2026-12-15) as COLOUR TMGC: the pet's picture, its name, and when it was last played (again after every game) */
@@ -12141,8 +12170,7 @@ static void classic_menu(int grp)
             items[m] = ctwo[m]; m++;
         }
         if (sel >= m) sel = 0;
-        static int fam_open_[2] = { -1, -1 };          /* after a game from a family: back to that family's list */
-        int *const famp = &fam_open_[digi], fam_open = *famp;
+        const int fam_open = *famp;
         int g;
         if (fam_open >= 0) { g = -fam_open - 1; *famp = -1; }
         else {
@@ -12155,9 +12183,9 @@ static void classic_menu(int grp)
         if (g < 0) {                                   /* a family: its games in a sub-list */
             const int f = -g - 1;
             char title[32]; snprintf(title, sizeof title, "%s %s", digi ? IC_DIGI : grp == 2 ? IC_OTHER : IC_CLASSIC, cbase[f]);
-            static int sub_sel; static EXT_RAM_BSS_ATTR const char *si[64], *sy[64]; static EXT_RAM_BSS_ATTR int sk[64]; static EXT_RAM_BSS_ATTR ListPic sp[64];
+            static EXT_RAM_BSS_ATTR const char *si[64], *sy[64]; static EXT_RAM_BSS_ATTR int sk[64]; static EXT_RAM_BSS_ATTR ListPic sp[64];
             static EXT_RAM_BSS_ATTR char stwo[64][96];
-            static int sub_of = -1; if (sub_of != f + 1000 * digi) { sub_of = f + 1000 * digi; sub_sel = 0; }
+            if (sub_of != f + 1000 * grp) { sub_of = f + 1000 * grp; sub_sel = 0; }
             int sn = 0;
             for (int j = 0; j < n; j++) if (!strcmp(cbase[j], cbase[f])) {
                 snprintf(stwo[sn], sizeof stwo[sn], "%s\n%s", roms[j].ci->name, csub[j]);
@@ -12176,6 +12204,8 @@ static void classic_menu(int grp)
         if (cls_start(path, roms[g].file, roms[g].ci)) { game_loop(); if (s_low_exit) low_battery_screen(); game_broken_screen(); }
         game_orient_end();
         pet_cache_forget(roms[g].file);           /* (its picture and age may have changed) */
+        if (s_rom_order >= 3) { snprintf(want, sizeof want, "%s", roms[g].file); cls_sort(roms, n); break; }   /* (re-group from the top) */
+    }
     }
 }
 
@@ -17288,6 +17318,7 @@ static void ui_task(void *arg)
         rom_sort_check();                             /* loose ROMs: sort into folders (asked once) */
         /* pet pictures (2026-12-14, owner's pick A): a small picture of each game's pet before its name */
         static EXT_RAM_BSS_ATTR ListPic rpic[MAX_ROMS]; static EXT_RAM_BSS_ATTR time_t rtime[MAX_ROMS];
+        char want[64] = "";                           /* (2026-12-25) RECENT / MOST PLAYED: the game just played (list sorted again) */
         while (1) {
             {   const int64_t pt0 = esp_timer_get_time();
                 rom_pets_load(rpic, rtime, cdigi);   /* (from memory; the game just played is read again) */
@@ -17313,16 +17344,19 @@ static void ui_task(void *arg)
                         if (last < 0 || rtime[j] > rtime[last] || (rtime[j] == rtime[last] && rpic[j].px && !rpic[last].px)) last = j;
                     }
                     /* "PLUS COLOR      2 >" (owner's pick); (2026-12-22) the count stays put, a long name slides */
+                    if (want[0]) for (int j = i; j < s_rom_count; j++) if (rom_base(s_rom_file[j]) == b && !strcmp(s_rom_file[j], want)) rom_sel = n;
                     snprintf(fam[n], sizeof fam[n], "%s\t%d >", MODEL_INFO[b].name, cnt);
                     lpic[n] = rpic[last];
                     snprintf(two[n], sizeof two[n], "%s\n%s", fam[n], s_rom_sub[last]);
                     items[n] = two[n]; years[n] = MODEL_INFO[b].year; kind[n] = -(int)b - 1; n++;
                 } else {
+                    if (want[0] && !strcmp(s_rom_file[i], want)) rom_sel = n;
                     lpic[n] = rpic[i];
                     snprintf(two[n], sizeof two[n], "%s\n%s", s_rom_name[i], s_rom_sub[i]);
                     items[n] = two[n]; years[n] = rom_year(s_rom_file[i]); kind[n] = i; n++;
                 }
             }
+            want[0] = 0;
             if (rom_sel >= n) rom_sel = 0;
             s_list_right = years; s_list_pics = lpic; s_list_rows = 5; s_list_three = true;
             int r = run_list(cdigi ? IC_CDIGI " COLOUR DIGIMON" : "\x02 COLOUR TMGC", items, n, rom_sel);
@@ -17335,6 +17369,7 @@ static void ui_task(void *arg)
                 if (game_start(s_rom_file[kind[r]])) { game_loop(); if (s_low_exit) low_battery_screen(); game_broken_screen(); }
                 game_orient_end();
                 pet_cache_forget(s_rom_file[kind[r]]);
+                if (s_rom_order >= 3) { snprintf(want, sizeof want, "%s", s_rom_file[kind[r]]); scan_roms(); }
                 continue;
             }
             RomModel b = (RomModel)(-kind[r] - 1);   /* family sub-list: its ROMs in the same order */
@@ -17346,6 +17381,7 @@ static void ui_task(void *arg)
                 for (int j = 0; j < s_rom_count; j++)
                     if (rom_base(s_rom_file[j]) == b) {
                         snprintf(stwo[sn], sizeof stwo[sn], "%s\n%s", s_rom_name[j], s_rom_sub[j]);
+                        if (want[0] && !strcmp(s_rom_file[j], want)) sub_sel = sn;
                         si[sn] = stwo[sn]; sy[sn] = (b == M_DMC || b == M_PENC) ? "" : rom_year(s_rom_file[j]); sp[sn] = rpic[j]; sk[sn++] = j;
                     }
                 if (sub_sel >= sn) sub_sel = 0;
@@ -17359,6 +17395,7 @@ static void ui_task(void *arg)
                 if (game_start(s_rom_file[sk[q]])) { game_loop(); if (s_low_exit) low_battery_screen(); game_broken_screen(); }
                 game_orient_end();
                 pet_cache_forget(s_rom_file[sk[q]]);
+                if (s_rom_order >= 3) { snprintf(want, sizeof want, "%s", s_rom_file[sk[q]]); scan_roms(); }
                 rom_pets_load(rpic, rtime, cdigi);
             }
         }
