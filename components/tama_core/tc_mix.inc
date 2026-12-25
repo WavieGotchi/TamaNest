@@ -59,7 +59,10 @@ static void mix_write(Emu *e, uint32_t a, uint8_t v)
         }
         v&=~2u;
     }
-    if (a == 0x30117C || a == 0x30034A || a == 0x30116C || a == 0x301194 || a == 0x301900 ||
+    /* (TamaNest 2026-12-25) 0x301194 is not here any more: it is the volume timer's control register (+4, output mode
+     * bits 4-5), not a flag register - clearing on write made the game re-program the timer on every pass of its loop
+     * (Sanrio's Gudetama game ran at a tenth of its speed) */
+    if (a == 0x30117C || a == 0x30034A || a == 0x30116C || a == 0x301900 ||
         (a - 0x301100u < 0x60 && (a & 15) == 8)) {
         IOB(a) &= (uint8_t)~v;
         itc_scan(e);
