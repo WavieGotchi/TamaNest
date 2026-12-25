@@ -34,7 +34,7 @@ Questions, help or ideas? Join the [TamaNest Discord](https://discord.gg/X9EURyr
 | Tamagotchi 4U | Playable, but needs further optimisation before it is perfect; custom status bars, EZTOOLS, BUMP, Touch Spot cards and app link |
 | Tamagotchi 4U+ | Playable, but needs further optimisation before it is perfect; custom status bars, EZTOOLS, BUMP, Touch Spot cards and app link |
 | Tamagotchi Meets/On/Some | Full speed, MyMeets over Bluetooth, FAST MENUS, custom status bars, EZTOOLS, DLC, connects to a second TamaNest. Tested: On Magic, Fairy and Wondergarden, Meets Magic (can slow down a little in busy scenes), Some Fairy, and Meets Sanrio (with the English patch) |
-| Tamagotchi M!X (20th Anniversary, Dream, Gift, Melody, Sanrio, Spacy ver.) | Full speed, custom status bars, EZTOOLS, connects to a second TamaNest (M!X with M!X) |
+| Tamagotchi M!X (20th Anniversary, Dream (both firmwares), Gift, Melody, Sanrio, Spacy ver.) | Full speed, custom status bars, EZTOOLS, connects to a second TamaNest (M!X with M!X) |
 
 English and Japanese dumps both work. Special editions are recognised automatically when they are known.
 "Connects to a second TamaNest" means the game's own connection menu works between two devices running TamaNest, over
@@ -44,7 +44,7 @@ their radios (no Wi-Fi network needed).
 
 | Toy | Notes |
 |---|---|
-| Digimon Color (Digital Monster Color), Pendulum Color | Status bars with the hearts from your own ROM, the shell, LCD effects and screenshots like the other games. Pendulum Color: shake the device for the pendulum (motion sensor). The connection to a second TamaNest is still untested |
+| Digimon Color (Digital Monster Color), Pendulum Color (incl. Ver. 8 and 9) | Status bars with the hearts from your own ROM, the shell, LCD effects and screenshots like the other games. Pendulum Color: shake the device for the pendulum (motion sensor). The connection to a second TamaNest is still untested |
 
 Each game ROM is a `.bin` in `roms/` like the other games. The toy's own internal ROM (BIOS) is needed too, in a `bios/`
 folder on the card: `bios/internal_rom_221017A.bin` for the Digimon Color and `bios/internal_rom_231024A.bin` for the

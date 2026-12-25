@@ -1,6 +1,6 @@
 {
   "name": "TamaNest",
-  "version": "1.17.0",
+  "version": "1.17.1",
   "home_assistant_domain": "",
   "new_install_prompt_erase": true,
   "new_install_improv_wait_time": 0,
@@ -8,10 +8,10 @@
     {
       "chipFamily": "ESP32-S3",
       "parts": [
-        { "path": "firmware/bootloader.bin?b=20261224203101", "offset": 0 },
-        { "path": "firmware/partition-table.bin?b=20261224203101", "offset": 32768 },
-        { "path": "firmware/ota_data_initial.bin?b=20261224203101", "offset": 6356992 },
-        { "path": "firmware/tamanest.bin?b=20261224203101", "offset": 65536 }
+        { "path": "firmware/bootloader.bin?b=20261226000421", "offset": 0 },
+        { "path": "firmware/partition-table.bin?b=20261226000421", "offset": 32768 },
+        { "path": "firmware/ota_data_initial.bin?b=20261226000421", "offset": 6356992 },
+        { "path": "firmware/tamanest.bin?b=20261226000421", "offset": 65536 }
       ]
     }
   ]

@@ -1,3 +1,28 @@
+# TamaNest 1.17.1
+
+**Thank you, Rurounik,** for the Pendulum Color and wake-up work in this update.
+
+## New
+
+- **SORT > RECENT:** SETTINGS > MENUS > SORT can now order the game lists by when each game was last played,
+  newest first. With RECENT or MOST PLAYED, a game you just left moves to its new place at once, and the cursor
+  stays on it.
+- **Pendulum Color Ver. 8 and 9** are now supported (from Rurounik).
+- **M!X Dream, later firmware:** a later version of the Dream firmware is now recognised and listed as
+  M!X DREAM PURPLE (before, it said "not supported" and showed a black screen).
+
+## Fixes
+
+- **M!X Sanrio: the Gudetama game ran very slowly** with odd sound. It now runs at full speed, and other M!X games
+  with busy loops run more smoothly too.
+- **M!X: the status bars came and went** during the game corner's games. They now stay hidden while the pet is out.
+- **M!X EZGROW** no longer says the pet is asleep when it is awake.
+- **Custom theme:** choosing a colour that would make the menus hard to read now changes the other colours to match
+  instead of refusing (for example a black background with black text). RESET COLOURS goes back to the standard
+  colours, and the highlight box in the colour grid is always visible.
+- **Digimon Color / Pendulum Color:** after the screen goes dark, waking it now waits for the game's own picture, and
+  less of the screen is redrawn when little changes (from Rurounik).
+
 # TamaNest 1.17.0
 
 ## New
