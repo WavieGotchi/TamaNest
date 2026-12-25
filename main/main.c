@@ -11522,6 +11522,7 @@ static void cpal_save(void)
     ESP_LOGI(TAG, "PALETTE for %s: %s", s_cpal_file, cpal_name(s_cpal_sel));
 }
 /* one swatch grid: 8 x 8 cells; A next (hold repeats), B choose, C back. Returns the chosen colour index or -1. */
+static int lum565(uint16_t c);
 static int cpal_swatch_pick(const char *what, uint16_t cur)
 {
     for (int i = 0; i < 64; i++) XPAL[XSW0 + i - 4] = CPAL_SWATCH[i];
@@ -11534,6 +11535,8 @@ static int cpal_swatch_pick(const char *what, uint16_t cur)
     }
     int64_t held_t = 0, last_rep = 0;
     bool redraw = true, c_held = false, c_used = false;
+    uint8_t ink = 2;                              /* (2026-12-25) the box: whichever menu colour stands out most on the background */
+    { int bc = -1; for (uint8_t i = 1; i <= 3; i++) { int la = lum565(PAL[i]) + 50, lb = lum565(PAL[0]) + 50; int cr = la > lb ? la * 100 / lb : lb * 100 / la; if (cr > bc) { bc = cr; ink = i; } } }
     while (1) {
         if (redraw) {
             redraw = false;
@@ -11542,7 +11545,7 @@ static int cpal_swatch_pick(const char *what, uint16_t cur)
             vlcd_title(t);
             for (int i = 0; i < 64; i++) {
                 const int x = 12 + (i % 8) * 17, y = LIST_Y + 2 + (i / 8) * 12;
-                if (i == k) vlcd_rect(x - 2, y - 2, 18, 14, 2);
+                if (i == k) vlcd_rect(x - 2, y - 2, 18, 14, ink);
                 vlcd_rect(x, y, 14, 10, 0); vlcd_rect(x + 1, y + 1, 12, 8, (uint8_t)(XSW0 + i));
             }
             vlcd_text_small_center(138, "A:NEXT  B:CHOOSE  C:BACK", 1);
@@ -14813,39 +14816,120 @@ static void theme_save_to_sd(void)
     vlcd_clock(); vlcd_present();
     while (!(keys_poll() & 6)) vTaskDelay(pdMS_TO_TICKS(10));
 }
+/* (2026-12-25, Discord) the rules: faded text on the background, text on the highlight AND text on the background (message
+ * screens and the colour grid's box are drawn in the text colour on the background) */
+static bool theme_ok(const uint16_t *t) { return readable(t[1], t[0], 14) && readable(t[2], t[3], 30) && readable(t[2], t[0], 30); }
+static void theme_derive(uint16_t bg, uint16_t *d)   /* the other three tones made from a background, as the built-in themes step */
+{
+    const int R = ((bg >> 11) & 31) << 3, G = ((bg >> 5) & 63) << 2, B = (bg & 31) << 3;
+    #define DK(k) RGB565(R * (k) / 100, G * (k) / 100, B * (k) / 100)
+    #define LT(k) RGB565(R + (255 - R) * (k) / 100, G + (255 - G) * (k) / 100, B + (255 - B) * (k) / 100)
+    d[0] = bg;
+    if (lum565(bg) < 250) { d[1] = LT(45); d[2] = LT(85); d[3] = LT(22); }   /* dark background: light text, a dark bar */
+    else { d[1] = DK(76); d[2] = DK(17); d[3] = DK(86); }                     /* light background: as GREEN */
+    #undef DK
+    #undef LT
+}
+static int c565_dist(uint16_t a, uint16_t b)
+{
+    const int r = (int)(a >> 11) - (b >> 11), g = (int)((a >> 5) & 63) - ((b >> 5) & 63), bl = (int)(a & 31) - (b & 31);
+    return 4 * r * r + g * g + 4 * bl * bl;
+}
+/* A picked tone that breaks a rule: the other tones change as little as they need to (a new background: they follow it,
+ * like DARK MODE does). The background only changes when it is the one picked. false = nothing works with that colour. */
+static bool theme_fix(uint16_t *t, int keep)
+{
+    if (theme_ok(t)) return true;
+    uint16_t d[4]; theme_derive(t[0], d);
+    if (keep == 0 && theme_ok(d)) { memcpy(t, d, sizeof d); return true; }
+    /* the free tones: each its own value, the derived one, a swatch, white or black - the nearest set that passes */
+    enum { NC = 2 + 64 + 2 + 13 };
+    static EXT_RAM_BSS_ATTR uint16_t val[4][NC];
+    static EXT_RAM_BSS_ATTR int lv[4][NC];
+    int nv[4];
+    const uint16_t *aim = keep == 0 ? d : t;       /* (the colours to stay near) */
+    for (int k = 1; k <= 3; k++) {
+        int n = 0;
+        if (k == keep) val[k][n++] = t[k];
+        else {
+            val[k][n++] = t[k]; val[k][n++] = d[k];
+            for (int i = 0; i < 64; i++) val[k][n++] = CPAL_SWATCH[i];
+            val[k][n++] = 0xFFFF; val[k][n++] = 0;
+            for (int g = 1; g <= 13; g++) val[k][n++] = RGB565(g * 18, g * 18, g * 18);   /* (greys, so a plain one can be picked) */
+        }
+        nv[k] = n;
+        for (int i = 0; i < n; i++) lv[k][i] = lum565(val[k][i]) + 50;
+    }
+    const int lb = lum565(t[0]) + 50;
+    #define RD(la, lb2, m) ((la) > (lb2) ? (la) * 10 >= (lb2) * (m) : (lb2) * 10 >= (la) * (m))
+    int best = 1 << 30, b1 = 0, b2 = 0, b3 = 0;
+    for (int i1 = 0; i1 < nv[1]; i1++) {
+        if (!RD(lv[1][i1], lb, 14)) continue;
+        const int c1 = keep == 1 ? 0 : c565_dist(val[1][i1], aim[1]);
+        for (int i2 = 0; i2 < nv[2]; i2++) {
+            if (!RD(lv[2][i2], lb, 30)) continue;
+            const int c2 = c1 + (keep == 2 ? 0 : c565_dist(val[2][i2], aim[2]));
+            if (c2 >= best) continue;
+            for (int i3 = 0; i3 < nv[3]; i3++) {
+                if (!RD(lv[2][i2], lv[3][i3], 30)) continue;
+                const int c3 = c2 + (keep == 3 ? 0 : c565_dist(val[3][i3], aim[3]));
+                if (c3 < best) { best = c3; b1 = i1; b2 = i2; b3 = i3; }
+            }
+        }
+    }
+    #undef RD
+    if (best == 1 << 30) return false;
+    t[1] = val[1][b1]; t[2] = val[2][b2]; t[3] = val[3][b3];
+    return true;
+}
+static void theme_msg(const char *l1, const char *l2, const char *l3, const char *l4)
+{
+    vlcd_clear(0); vlcd_title(IC_THEME " CUSTOM");
+    vlcd_text_small_center(56, l1, 2); vlcd_text_small_center(67, l2, 2);
+    if (l3) vlcd_text_small_center(84, l3, 1);
+    if (l4) vlcd_text_small_center(95, l4, 1);
+    vlcd_text_center(134, "C:BACK", 1);
+    vlcd_clock(); vlcd_present();
+    while (!(keys_poll() & 6)) vTaskDelay(pdMS_TO_TICKS(10));
+}
 static void theme_custom_edit(void)
 {
     static const char *const TONE[4] = { "BACKGROUND", "FADED TEXT", "TEXT", "HIGHLIGHT" };
     int sel = 0;
+    bool reset_armed = false;
     while (1) {
-        const char *it[6];
+        const char *it[7];
         for (int i = 0; i < 4; i++) { it[i] = TONE[i]; XPAL[XCP0 + i - 4] = s_theme_cust[i]; }
-        it[4] = IC_EXPORT " SAVE TO SD CARD"; it[5] = "DONE";
+        it[4] = IC_EXPORT " SAVE TO SD CARD";
+        it[5] = reset_armed ? IC_RESTART " RESET: B AGAIN" : IC_RESTART " RESET COLOURS";
+        it[6] = "DONE";
         s_list_swatch = 4; s_list_swatch_two = false;
-        int r = run_list(IC_THEME " CUSTOM", it, 6, sel);
+        int r = run_list(IC_THEME " CUSTOM", it, 7, sel);
         s_list_swatch = 0;
-        if (r < 0 || r == 5) return;
-        if (r == 4) { sel = r; theme_save_to_sd(); continue; }
+        if (r < 0 || r == 6) return;
         sel = r;
+        if (r == 5) {                             /* (2026-12-25, Discord) back to GREEN's colours when nothing can be read any more */
+            if (!reset_armed) { reset_armed = true; continue; }
+            reset_armed = false;
+            memcpy(s_theme_cust, THEMES[0].c, sizeof s_theme_cust); s_theme_cust_set = true;
+            theme_apply(); theme_cust_save();
+            continue;
+        }
+        reset_armed = false;
+        if (r == 4) { theme_save_to_sd(); continue; }
         int k = cpal_swatch_pick(TONE[r], s_theme_cust[r]);
         if (k < 0) continue;
         uint16_t t[4]; memcpy(t, s_theme_cust, sizeof t);
         t[r] = CPAL_SWATCH[k];
-        /* list rows: faded text on the background (the built-in themes 1.5-1.7); the highlighted row: text on the bar (6.7+) */
-        const bool fade_ok = readable(t[1], t[0], 14), text_ok = readable(t[2], t[3], 30);
-        if (!fade_ok || !text_ok) {
-            vlcd_clear(0); vlcd_title(IC_THEME " CUSTOM");
-            vlcd_text_small_center(56, "THAT COLOUR WOULD MAKE", 2);
-            vlcd_text_small_center(67, "THE MENUS HARD TO READ.", 2);
-            vlcd_text_small_center(84, !fade_ok ? "FADED TEXT AND BACKGROUND" : "TEXT AND HIGHLIGHT", 1);
-            vlcd_text_small_center(95, "ARE TOO CLOSE.", 1);
-            vlcd_text_center(134, "C:BACK", 1);
-            vlcd_clock(); vlcd_present();
-            while (!(keys_poll() & 6)) vTaskDelay(pdMS_TO_TICKS(10));
+        uint16_t before[4]; memcpy(before, t, sizeof before);
+        if (!theme_fix(t, r)) {
+            theme_msg("THAT COLOUR WOULD MAKE", "THE MENUS HARD TO READ.", "TRY ANOTHER, OR CHANGE", "THE BACKGROUND FIRST.");
             continue;
         }
         memcpy(s_theme_cust, t, sizeof t); s_theme_cust_set = true;
         theme_apply(); theme_cust_save();
+        if (memcmp(before, t, sizeof t))           /* (it is drawn in the new colours already) */
+            theme_msg("THE OTHER COLOURS WERE", "CHANGED TO MATCH IT,", "SO THE MENUS STAY", "EASY TO READ.");
     }
 }
 
