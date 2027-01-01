@@ -17729,6 +17729,7 @@ static void wifi_creds_load(void)
     nvs_handle_t nvs;
     snprintf(s_upd_url, sizeof s_upd_url, "%s", UPDATE_URL_DEFAULT);
     if (nvs_open("wifi", NVS_READONLY, &nvs) != ESP_OK) return;
+    uint8_t w3 = 1; nvs_get_u8(nvs, "wpa3c", &w3); g_wifi_wpa3_compat = w3 != 0;
     size_t n = sizeof s_wifi_ssid; if (nvs_get_str(nvs, "ssid", s_wifi_ssid, &n) != ESP_OK) s_wifi_ssid[0] = 0;
     n = sizeof s_wifi_pass; if (nvs_get_str(nvs, "pass", s_wifi_pass, &n) != ESP_OK) s_wifi_pass[0] = 0;
 #if TL_DEVLOG   /* developer builds only: another update site (local testing). Release builds always use the official
@@ -18547,7 +18548,7 @@ static void update_menu(void)
     net_ui_begin();
     int sel = 0;
     while (1) {
-        char file[48], it0[24], it1[48], it2[24], it3[24], v[20];
+        char file[48], it0[24], it1[48], it2[24], it3[24], it4[24], v[20];
         bool have = update_file_version(file, sizeof file);
         snprintf(v, sizeof v, "%s", now);
         list_item(it0, sizeof it0, IC_UPDATE " CHECK ONLINE", "");
@@ -18567,15 +18568,22 @@ static void update_menu(void)
 #else
         list_item(it3, sizeof it3, IC_ABOUT " BOARD", "AMOLED 2.16");
 #endif
-        const char *const items[4] = { it0, it1, it2, it3 };
+        list_item(it4, sizeof it4, IC_WIFI " WPA3 COMPAT", g_wifi_wpa3_compat ? "ON" : "OFF");
+        const char *const items[5] = { it0, it1, it2, it3, it4 };
         char vv[24];
         snprintf(vv, sizeof vv, "VERSION %.12s", now);
         s_title_right = vv;
-        int r = run_list(IC_UPDATE " UPDATE", items, 4, sel);
+        int r = run_list(IC_UPDATE " UPDATE", items, 5, sel);
         s_title_right = NULL;
         if (r < 0) break;
         sel = r;
         if (r == 3) continue;                      /* (BOARD: information only) */
+        if (r == 4) {                              /* OFF: for routers where WPA3 "Compatibility" mode fails */
+            g_wifi_wpa3_compat = !g_wifi_wpa3_compat;
+            nvs_handle_t h;
+            if (nvs_open("wifi", NVS_READWRITE, &h) == ESP_OK) { nvs_set_u8(h, "wpa3c", g_wifi_wpa3_compat); nvs_commit(h); nvs_close(h); }
+            continue;
+        }
         if (r == 0) update_online(now);
         else if (r == 1) wifi_setup();
         else {

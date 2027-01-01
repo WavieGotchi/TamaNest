@@ -171,6 +171,8 @@ int wifi_scan(wifi_ap_t *out, int max)
     return k;
 }
 
+bool g_wifi_wpa3_compat = true;   /* SETTINGS > UPDATE > WPA3 COMPAT (set from NVS by main.c) */
+
 esp_err_t wifi_connect(const char *ssid, const char *pass, int timeout_ms, const char **why)
 {
     static const char *const unknown = "COULD NOT CONNECT";
@@ -188,6 +190,7 @@ esp_err_t wifi_connect(const char *ssid, const char *pass, int timeout_ms, const
     if (pl) memcpy(wc.sta.password,pass,pl);
     wc.sta.threshold.authmode = (pass && pass[0]) ? WIFI_AUTH_WEP : WIFI_AUTH_OPEN;
     wc.sta.pmf_cfg.capable = true;
+    wc.sta.disable_wpa3_compatible_mode = !g_wifi_wpa3_compat;
     // First try the last successful channel (RAM only). Retry with
     // the original all-channel policy if the access point moved.
     static uint8_t recent;

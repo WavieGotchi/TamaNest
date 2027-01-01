@@ -11,6 +11,7 @@ esp_err_t wifi_peer_prepare(void);
 
 typedef struct { char ssid[33]; int8_t rssi; bool secure; } wifi_ap_t;
 
+extern bool g_wifi_wpa3_compat;                             /* WPA3 "Compatibility" routers: false = join them with WPA2 */
 // Non-null only while joining Wi-Fi for an online room. Points at the menu's cancel flag.
 extern const bool *g_wifi_online_cancel;
 extern bool g_wifi_lean;                                    /* (2026-12-20) next wifi_on: 6 send buffers (radio inside a game) */
