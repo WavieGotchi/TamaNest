@@ -2031,6 +2031,11 @@ static int gclk_gx(void) { return small_lay() ? lay_ax() - 2 : GCLK_X; }        
 static int gclk_gy(void) { return small_lay() ? ((lay_ax() - 8 - GCLK_VH * 2) & ~1) : GCLK_Y; }
 static int bat_gy(void) { return small_lay() ? gclk_gy() - 4 : BAT_Y; }
 static int bat_gright(void) { return lay_ax() + lay_area() + 2; }                      /* (the icon ends 1 pixel in: in line with the picture's right edge) */
+/* (2027-01-02, Discord: MISTAKES has a faint outline, the clock and battery should too) the border text's halo: an off
+ * pixel next to the ink gets the shell pushed towards the opposite of the ink (as border_text) */
+static uint16_t blend565(uint16_t a, uint16_t b, int pa);
+static inline bool ink_light(uint16_t ink) { const int r = (ink >> 11) & 31, g = (ink >> 5) & 63, b = ink & 31; return r * 2 + g + b * 2 > (31 * 2 + 63 + 31 * 2) / 2; }
+static inline uint16_t halo_col(uint16_t c, uint16_t ink) { return ink_light(ink) ? blend565(0, c, 70) : blend565(0xFFFF, c, 70); }
 static void battery_draw(void)                    /* in game, from the display task */
 {
     if (s_bat_pct == -2 || !battery_shown() || (!s_dmc_active && s_size_q > 12)) return;
@@ -2079,6 +2084,14 @@ static void battery_draw(void)                    /* in game, from the display t
                 uint8_t i = px[y / sc][x / sc];
                 uint16_t c = col[i];
                 if (!i && s_shell_pic) c = shell_at(X0 + x, bat_gy() + y);   /* on the shell picture */
+                if (!i && s_bezel_col) {                  /* (halo: a shell pixel next to the icon / number) */
+                    bool h = false;
+                    for (int dy = -1; dy <= 1 && !h; dy++) for (int dx = -1; dx <= 1; dx++) {
+                        const int xx = x + dx, yy = y + dy;
+                        if (xx >= 0 && xx < W && yy >= 0 && yy < H && px[yy / sc][xx / sc]) { h = true; break; }
+                    }
+                    if (h) c = halo_col(c, col[1]);
+                }
                 if (i || s_bezel_col) c = lcd_fx_px(c, X0 + x, bat_gy() + y);   /* (no shell: true black stays black) */
                 *o++ = (uint16_t)((c >> 8) | (c << 8));
             }
@@ -2213,6 +2226,14 @@ static void game_clock_draw(void)
             if (s_shell_pic) c = shell_at(gx + x, gy + y);
             const bool on = s_vlcd[(y / sc) * VL + x / sc];
             if (on) c = ink;
+            else if (bg) {                          /* (halo, as MISTAKES) */
+                bool h = false;
+                for (int dy = -1; dy <= 1 && !h; dy++) for (int dx = -1; dx <= 1; dx++) {
+                    const int xx = x + dx, yy = y + dy;
+                    if (xx >= 0 && xx < GCLK_VW * sc && yy >= 0 && yy < GCLK_VH * sc && s_vlcd[(yy / sc) * VL + xx / sc]) { h = true; break; }
+                }
+                if (h) c = halo_col(c, ink);
+            }
             if (on || bg) c = lcd_fx_px(c, gx + x, gy + y);
             *o++ = (uint16_t)((c >> 8) | (c << 8));
         }
@@ -3521,7 +3542,7 @@ static void game_present(void)
         s_show_all = true;
     }
     const bool bgr = (madctl & 0x08) != 0;
-    const int pixel_filter = s_cls ? 0 : s_pixel_filter;
+    const int pixel_filter = (s_cls && (s_skin_hi || cls_is_pmini())) ? 0 : s_pixel_filter;   /* (2027-01-02: classics too, without a screen picture) */
     const int filter_strength = s_filter_strength;
     const int crop = (GRAM_W * 4 - s_area) / 2;
 #if CONFIG_TAMANEST_BOARD_LCD154
@@ -3618,9 +3639,9 @@ static void game_present(void)
     const bool fx = colour_fx_on() && s_col_lut && s_grid_lut;
     /* A custom spatial mask replaces the original grid; OFF retains the original path. */
 #if CONFIG_TAMANEST_BOARD_LCD154
-    const bool grid = fx && s_lcd_look && !s_cls && !pixel_filter;   /* (1.54: its grid table equals the colour table) */
+    const bool grid = fx && s_lcd_look && !(s_cls && (s_skin_hi || cls_is_pmini())) && !pixel_filter;   /* (1.54: its grid table equals the colour table) */
 #else
-    const bool grid = fx && s_lcd_fx == FX_GRID && !s_cls && !pixel_filter;
+    const bool grid = fx && s_lcd_fx == FX_GRID && !(s_cls && (s_skin_hi || cls_is_pmini())) && !pixel_filter;
 #endif
     const int lx0 = X0 - s_ax;                         /* slice of the lines that is sent */
     int built = -1, flip = 0;
@@ -11258,6 +11279,33 @@ static void vlcd_clock(void)
 
 /* Menu title (owner 2026-11-22, option T2): mid-shade band from under the top bar down to the line, dark text. */
 static const char *s_title_right;                 /* small text at the right end of the title band (UPDATE: version) */
+/* (owner 2027-01-02) the pride flag, the trans flag and the flag of Palestine at the right of the UPDATE screens' title
+ * band (where the list shows the version number): 30x20 panel pixels each, drawn at the panel's resolution with a thin
+ * frame in the menu's ink */
+static void title_flags(void)
+{
+    enum { FW = 30, FH = 20 };
+    EXT_RAM_BSS_ATTR static uint16_t fl[3][FW * FH];
+    static const uint32_t PRIDE[6] = { 0xE40303, 0xFF8C00, 0xFFED00, 0x008026, 0x004DFF, 0x750787 };
+    static const uint32_t TRANS[5] = { 0x5BCEFA, 0xF5A9B8, 0xFFFFFF, 0xF5A9B8, 0x5BCEFA };
+    #define C565(c) RGB565(((c) >> 16) & 255, ((c) >> 8) & 255, (c) & 255)
+    const uint16_t frame = PAL[2];
+    for (int y = 0; y < FH; y++)
+        for (int x = 0; x < FW; x++) {
+            const bool edge = x == 0 || y == 0 || x == FW - 1 || y == FH - 1;
+            fl[0][y * FW + x] = edge ? frame : C565(PRIDE[y * 6 / FH]);
+            fl[1][y * FW + x] = edge ? frame : C565(TRANS[y * 5 / FH]);
+            uint32_t p = y * 3 < FH ? 0x000000 : y * 3 < FH * 2 ? 0xFFFFFF : 0x007A3D;
+            const int dy = y * 2 + 1 - FH, tri = (FW / 3) * (FH - (dy < 0 ? -dy : dy)) / FH;   /* red triangle from the hoist, 1/3 long */
+            if (x * 2 < tri * 2) p = 0xCE1126;
+            fl[2][y * FW + x] = edge ? frame : C565(p);
+        }
+    #undef C565
+    const bool own = s_ovpic_own; s_ovpic_own = true;   /* (one panel pixel each: no menu grid through them) */
+    const int y = (16 + TITLE_Y + 10) * 3 / 2 - FH / 2, x0 = (VL - 4) * 3 - 3 * FW - 2 * 6;
+    for (int k = 0; k < 3; k++) ovpic_add(fl[k], FW, FH, x0 + k * (FW + 6), y, FW, FH);
+    s_ovpic_own = own;
+}
 static void vlcd_title(const char *title)
 {
     vlcd_rect(0, 16, VL, TITLE_Y + 10 - 16, 1);
@@ -11275,6 +11323,7 @@ static void vlcd_title(const char *title)
         s_ov_y = (TITLE_Y - 3) * 3 + (11 * 3 - 7 * 4 + 1) / 2;   /* letters (28 px) centred on the icon (33 px), not bottom-aligned */
     } else vlcd_text(4, TITLE_Y, title, 2);
     vlcd_rect(0, TITLE_Y + 10, VL, 1, 2);
+    if (!s_title_right && (unsigned char)title[0] == (unsigned char)IC_UPDATE[0]) title_flags();   /* (owner 2027-01-02) */
     if (s_title_right) {                           /* bottom in line with the title letters */
         int w = vlcd_text_small(0, 0, s_title_right, 2, true);
         vlcd_text_small(VL - 6 - w, TITLE_Y + 1, s_title_right, 2, false);
@@ -12318,7 +12367,10 @@ static void skin_classic_load(const char *filename)  /* classics: screen and ico
         /* read with 64x64 pixels per icon: coverage for the full-resolution icons, and bit masks (screenshots) */
         const int per = nic / 2;                   /* icons per row in the two-row layout */
         const bool row = iw >= nic * ih / 2;       /* one row of all of them, else two rows */
-        const int W = row ? nic * 64 : per * 64, H = row ? 64 : 128;
+        /* (2027-01-02, Discord: Tama-Go icons) a square picture = the whole game screen with each icon where it shows:
+         * read at 3 pixels per game pixel and each icon cut from its own place (cells[]) */
+        const bool place = iw == ih && nic == 10;
+        const int W = place ? 384 : row ? nic * 64 : per * 64, H = place ? 384 : row ? 64 : 128;
         uint16_t *ip = heap_caps_malloc(W * H * 2, MALLOC_CAP_SPIRAM); uint8_t *ia = heap_caps_malloc(W * H, MALLOC_CAP_SPIRAM);
         s_skin_ic64 = heap_caps_malloc((size_t)nic * 64 * 64, MALLOC_CAP_SPIRAM);
         if (ip && ia && s_skin_ic64 && img_load(fn, W, H, ip, ia, NULL, NULL, err, sizeof err)) {
@@ -12326,11 +12378,16 @@ static void skin_classic_load(const char *filename)  /* classics: screen and ico
                 const int ox = row ? k * 64 : (k % per) * 64, oy = row ? 0 : (k / per) * 64;
                 for (int y = 0; y < 64; y++)
                     for (int x = 0; x < 64; x++) {
-                        uint16_t c = ip[(oy + y) * W + ox + x];
+                        int sx = ox + x, sy = oy + y;
+                        if (place) {                  /* (the icon's cell, 20 game pixels = 60 picture pixels, stretched to 64) */
+                            sx = cells[k][0] * 3 + x * cells[k][2] * 3 / 64; sy = cells[k][1] * 3 + y * cells[k][3] * 3 / 64;
+                            if (sx < 0 || sy < 0 || sx >= W || sy >= H) { s_skin_ic64[k * 4096 + y * 64 + x] = 0; continue; }
+                        }
+                        uint16_t c = ip[sy * W + sx];
                         int luma = ((c >> 11) * 8 * 30 + ((c >> 5) & 63) * 4 * 59 + (c & 31) * 8 * 11) / 100;
                         int dark = (224 - luma) * 255 / 160;   /* dark pixels are the icon, light ones are not */
                         dark = dark < 0 ? 0 : dark > 255 ? 255 : dark;
-                        s_skin_ic64[k * 4096 + y * 64 + x] = (uint8_t)(ia[(oy + y) * W + ox + x] * dark / 255);
+                        s_skin_ic64[k * 4096 + y * 64 + x] = (uint8_t)(ia[sy * W + sx] * dark / 255);
                     }
             }
             const int cw = cells[0][2];            /* the masks: one bit per game pixel of the cell (16 or 20) */
@@ -12359,7 +12416,7 @@ static void skin_classic_load(const char *filename)  /* classics: screen and ico
                 cls_set_skin_icons20((const uint32_t (*)[20])icons20);
             }
             s_skin_ic_n = nic;
-            ESP_LOGI(TAG, "Skin: icons picture %s (%dx%d, %d icons, %s)", fn + 8, iw, ih, nic, row ? "one row" : "two rows");
+            ESP_LOGI(TAG, "Skin: icons picture %s (%dx%d, %d icons, %s)", fn + 8, iw, ih, nic, place ? "placed as on the screen" : row ? "one row" : "two rows");
         } else {
             ESP_LOGW(TAG, "Skin: %s not used (%s)", fn + 8, ip && ia && s_skin_ic64 ? err : "not enough memory");
             heap_caps_free(s_skin_ic64); s_skin_ic64 = NULL;
@@ -14190,6 +14247,7 @@ static void pic_game_load(const char *filename)    /* at every game start (shell
 #endif
         }
         if (pic_get(nvs, "lcdcol", s_pic_fnv, &v)) s_lcd_colours = v != 0;
+        if (s_cls) s_lcd_fx = FX_OFF;                /* (2027-01-02: classics may have LCD EFFECT too, but only when chosen for that game) */
         if (pic_get(nvs, "lcdfx", s_pic_fnv, &v) && v >= 0 && v < FX_SHARP) { s_lcd_fx = (int)v; s_fx_chosen = true; }
         if (pic_get(nvs, "pix_strength", s_pic_fnv, &v) && v >= 1 && v <= 3) s_filter_strength = (int)v;
         if (pic_get(nvs, "bordfx", s_pic_fnv, &v)) s_border_fx = v != 0;
@@ -17376,11 +17434,11 @@ static void screen_menu(bool in_game)
         }
         items[n] = sz; ids[n++] = S_SIZE;
         items[n] = lc; ids[n++] = S_LCDCOL;           /* (everything: games, classics, menus) */
-        if (!cls) {                                   /* (classic toys draw their own LCD dots: no LCD EFFECT there) */
+        if (!cls || (!s_skin_hi && !cls_is_pmini())) {   /* (2027-01-02, Discord: classics too, when no screen picture is in use) */
             items[n] = pf; ids[n++] = S_FILTER;
             if (lcd_fx_has_pattern()) { items[n] = pi; ids[n++] = S_INTENSITY; }
 #if !CONFIG_TAMANEST_BOARD_LCD154
-            if (s_lcd_fx != FX_OFF) { items[n] = bf; ids[n++] = S_SHELLFX; }   /* (the 1.54 puts no pattern on its border) */
+            if (s_lcd_fx != FX_OFF && !cls) { items[n] = bf; ids[n++] = S_SHELLFX; }   /* (the 1.54 puts no pattern on its border) */
 #endif
         }
         items[n] = sa; ids[n++] = S_SAT;

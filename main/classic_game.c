@@ -1620,7 +1620,16 @@ static bool t7_picture(uint16_t *pic)
     for (int y = 0; y < 31; y++)
         for (int x = 0; x < 48; x++) dot_cell(pic, 16 + x * 2, 33 + y * 2, 2, cur[y * 48 + x], y * 48 + x, true);
     const uint32_t (*art)[20] = s_ci->size == 786432 ? CLS_PX_FRIENDS : CLS_PX_TAMAGO;
-    for (int k = 0; k < 10; k++) px_icon(pic, art[k], PX_IX(k), k < 5 ? 6 : 101, cur[48 * 31 + k]);
+    const bool skin = s_sk_has_icons20 && !s_sk_icons_off;   /* (2027-01-02, Discord) the player's icons.png, as the V3 */
+    for (int k = 0; k < 10; k++) {
+        const int ox = PX_IX(k), oy = k < 5 ? 6 : 101;
+        if (skin && s_keyed) {                   /* the caller draws the icon at the panel's resolution */
+            for (int y = oy; y < oy + 20 && y < 128; y++)
+                for (int x = ox; x < ox + 20 && x < 128; x++) pic[y * 128 + x] = cur[48 * 31 + k] ? CLS_KEY_ION : CLS_KEY_IOFF;
+            continue;
+        }
+        px_icon(pic, skin ? s_sk_icons20[k] : art[k], ox, oy, cur[48 * 31 + k]);
+    }
     return true;
 }
 /* Pokemon mini: the 96x64 screen in shades, placed so main.c's size tables scale it by a whole number (see
@@ -1690,6 +1699,10 @@ int cls_icon_cells(int16_t (*cell)[4])
         for (int k = 0; k < 10; k++) { cell[k][0] = (int16_t)PX_IX(k); cell[k][1] = (int16_t)(k < 5 ? -2 : 109); cell[k][2] = cell[k][3] = 20; }
         return 10;
     }
+    if (s_t7) {                                  /* Tama-Go / Friends (2027-01-02): 2 rows of 5, 20x20, above and below the dots */
+        for (int k = 0; k < 10; k++) { cell[k][0] = (int16_t)PX_IX(k); cell[k][1] = (int16_t)(k < 5 ? 6 : 101); cell[k][2] = cell[k][3] = 20; }
+        return 10;
+    }
     if ((s_c && s_ci && s_ci->kind != CLS_YAS) || s_dv) {   /* E0C6200 toys, Devilgotchi: 2 rows of 4, 16x16 */
         for (int k = 0; k < 8; k++) { cell[k][0] = (int16_t)((k & 3) * 32 + 8); cell[k][1] = (int16_t)(k < 4 ? 8 : 104); cell[k][2] = cell[k][3] = 16; }
         return 8;
@@ -1698,9 +1711,10 @@ int cls_icon_cells(int16_t (*cell)[4])
 }
 bool cls_icon_px(int k, int x, int y)
 {
-    if (s_v3) {
+    if (s_v3 || s_t7) {
         if (k < 0 || k >= 10 || x < 0 || x >= 20 || y < 0 || y >= 20) return false;
-        return s_sk_has_icons20 && !s_sk_icons_off ? (s_sk_icons20[k][y] & (0x80000u >> x)) != 0 : (CLS_PX_V3[k][y] & (0x80000u >> x)) != 0;
+        const uint32_t (*art)[20] = s_v3 ? CLS_PX_V3 : s_ci->size == 786432 ? CLS_PX_FRIENDS : CLS_PX_TAMAGO;
+        return s_sk_has_icons20 && !s_sk_icons_off ? (s_sk_icons20[k][y] & (0x80000u >> x)) != 0 : (art[k][y] & (0x80000u >> x)) != 0;
     }
     if (k < 0 || k >= 8 || x < 0 || x >= 16 || y < 0 || y >= 16) return false;
     return (cls_icon_art()[k][y] & (0x8000 >> x)) != 0;
