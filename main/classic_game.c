@@ -253,6 +253,21 @@ const ClsInfo *cls_identify(uint32_t crc, uint32_t size)
 }
 
 static ep_cpu *s_c;                 /* internal RAM: touched by every instruction */
+/* (2027-01-02, player report "Umino polar bear never attacks") The core reads every K0 input active-low (pressed = 0). Umino's
+ * tap sensor is the other way round: its code (ROM 0x0AB4: LD X,0x40; LD A,MX; AND A,8; JP Z; ... ADD MX,1) counts a tap while
+ * K03 reads 1, so at rest it saw a tap all the time and the bear always left. For a ROM with that code TamaNest flips K03 on its
+ * way in (found by content: English patches too). Angel and Morino read K03 like a button. */
+static bool s_k03_hi;
+static bool k03_active_high(const uint8_t *rom, uint32_t size)
+{
+    for (uint32_t i = 0; i + 8 <= size && i + 8 <= 0x4000u * 2u; i += 2) {
+        unsigned w0 = ((rom[i] << 8) | rom[i + 1]) & 0xfff, w1 = ((rom[i + 2] << 8) | rom[i + 3]) & 0xfff;
+        unsigned w2 = ((rom[i + 4] << 8) | rom[i + 5]) & 0xfff, w3 = ((rom[i + 6] << 8) | rom[i + 7]) & 0xfff;
+        if (w0 == 0xb40 && (w1 & 0xff0) == 0xec0 && w2 == 0xc88 && (w3 & 0xf00) == 0x600) return true;
+    }
+    return false;
+}
+static inline void ep_keys_tn(ep_cpu *c, unsigned down) { ep_keys(c, s_k03_hi && c == s_c ? (down ^ 8u) : down); }
 static cl_dm_link *s_dm;            /* Digimon battles (see cls_dm_make): internal RAM if it fits */
 static ep_state *s_snap;            /* PSRAM: copy for saving while the game runs */
 static const ClsInfo *s_ci;
@@ -466,6 +481,7 @@ bool cls_open(const ClsInfo *ci, const uint8_t *rom)
     s_snap = CLS_ALLOC_BIG(sizeof *s_snap);
     if (!s_c || !s_snap) { cls_close(); return false; }
     s_ci = ci; s_rom = rom;
+    s_k03_hi = k03_active_high(rom, ci->size);
     cls_reset();
     return true;
 }
@@ -476,7 +492,7 @@ void cls_close(void)
     CLS_FREE(s_sk_bg); s_sk_bg = NULL; s_sk_has_icons = false; s_sk_has_icons20 = false; s_keyed = false;
     CLS_FREE(s_pad_art); s_pad_art = NULL; CLS_FREE(s_pad_a); s_pad_a = NULL;
     CLS_FREE(s_dm); s_dm = NULL;
-    CLS_FREE(s_c); s_c = NULL;
+    CLS_FREE(s_c); s_c = NULL; s_k03_hi = false;
     CLS_FREE(s_snap); s_snap = NULL;
     CLS_FREE(s_gsnap); s_gsnap = NULL; s_g = false;
     if (s_dp) dp_release();
@@ -865,7 +881,7 @@ int cls_ez(unsigned cmd, uint32_t *value)
     if (s_ez_ci != s_ci) { ez_bind(); s_ez_ci = s_ci; }
     if (s_ez_e && s_c) {
         if (cmd != CLS_EZC_CARE && cmd != CLS_EZC_GROW) return 0;
-        ep_keys(s_c, 0);
+        ep_keys_tn(s_c, 0);
         bool ok = cl_ez_apply(&s_c->s, s_ez_e, cmd == CLS_EZC_CARE ? CL_EZ_CARE : CL_EZ_GROW);
         if (ok && cmd == CLS_EZC_GROW && s_ez_e->family == CL_EZ_MORINO) {
             unsigned iv = s_c->s.ram[0x50];
@@ -1025,7 +1041,7 @@ void cls_run_us(uint32_t us, uint8_t keys, void (*tone)(uint64_t ns, unsigned hz
         if (s_dm_req) {
             s_dm_req = 0;
             if (!keys) {
-                ep_keys(s_c, 0);
+                ep_keys_tn(s_c, 0);
                 if (cl_dm_start(s_dm, s_c, cls_rng)) { s_dm_ev = 1; s_dm_opp = s_dm->peer_version * 16 + s_dm->peer_species; }
             }
         }
@@ -1035,17 +1051,17 @@ void cls_run_us(uint32_t us, uint8_t keys, void (*tone)(uint64_t ns, unsigned hz
         if (keys || s_c->s.ticks >= s_ez_morino_end) s_ez_morino = 0;
         else cl_ez_morino_follow(&s_c->s, s_ez_e, &s_ez_morino);
     }
-    ep_keys(s_c, base | (s_sh_left && s_sh_phase == 2 ? 8 : 0) | (s_ct_until > s_c->s.ticks ? 8 : 0));
+    ep_keys_tn(s_c, base | (s_sh_left && s_sh_phase == 2 ? 8 : 0) | (s_ct_until > s_c->s.ticks ? 8 : 0));
     s_us += us;
     const uint64_t target = s_base + ep_profile_wall_ticks(s_us, s_ci->osc3);
     while (s_c->s.ticks < target) {
         if (s_sh_left) {
             ep_state *st = &s_c->s;
-            if (!otch_listen(st) || st->ticks >= s_sh_until) { s_sh_left = 0; ep_keys(s_c, base); }
+            if (!otch_listen(st) || st->ticks >= s_sh_until) { s_sh_left = 0; ep_keys_tn(s_c, base); }
             else if (st->ticks >= s_sh_next && st->pc == 0x08f8 && st->x == 0xf40 && st->y == 0x149) {
-                if (s_sh_phase == 1) { ep_keys(s_c, base | 8); s_sh_phase = 2; }
+                if (s_sh_phase == 1) { ep_keys_tn(s_c, base | 8); s_sh_phase = 2; }
                 else {
-                    ep_keys(s_c, base);
+                    ep_keys_tn(s_c, base);
                     s_sh_phase = 1;
                     if (--s_sh_left) {
                         s_sh_next = st->ticks + ep_profile_wall_ticks(SHAKE_GAP_MS * 1000, s_ci->osc3);
@@ -1054,7 +1070,7 @@ void cls_run_us(uint32_t us, uint8_t keys, void (*tone)(uint64_t ns, unsigned hz
                 }
             }
         }
-        if (s_ct_until && s_c->s.ticks >= s_ct_until) { s_ct_until = 0; ep_keys(s_c, base); }
+        if (s_ct_until && s_c->s.ticks >= s_ct_until) { s_ct_until = 0; ep_keys_tn(s_c, base); }
         if (s_dm) {                               /* (not linked: the cross-version sprite helper, else a plain step) */
             const bool was = s_dm->active;
             cl_dm_step(s_dm, s_c);
@@ -1989,7 +2005,7 @@ bool cls_load(const char *path)
     ok = ok && s_snap->pc < ep_pc_end(s_ci->size) && !s_snap->illegal;
     if (!ok) return false;
     s_c->s = *s_snap;
-    ep_keys(s_c, 0);
+    ep_keys_tn(s_c, 0);
     hb_lcd_on();
     cls_rebase();
     return true;

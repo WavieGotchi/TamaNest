@@ -38,7 +38,7 @@ static int mix_read_param(const Emu *e,const MixPet *m,unsigned off,unsigned n)
 static void mix_write_param(Emu *e,const MixPet *m,unsigned off,uint32_t v,unsigned n)
 {
     if (!e || !m || !tc_is_mix(e)) return;
-    if (!((off==0x1c && n==4) || (off==0x20 && n==2) ||
+    if (!((off==0x1c && n==4) || (off==0x20 && n==4 && v<=99999) ||
           (off==0x36 && n==2 && v<100) ||   /* (TamaNest 2026-12-22: EZGROW's age in years, as the game sums it at midnight) */
           (off==0x14 && n==1 && v<100) ||   /* (TamaNest 2026-12-31: EZMISTAKE's care mistakes - it was refused here, so
                                              * EZMISTAKE always said it failed on the M!X) */

@@ -2360,7 +2360,8 @@ static int care_happy_max(Emu *e, const CareInfo *c)
 }
 /* The pet's stats for the status bars and EZTOOLS (2026-12-05): colour games from the CARE table, Meets / On from
  * the game's Param block (t18_game.c; Paramix Studio's T18Emu: hunger +0x05 full at 6, mood +0x11 up to 30, 100 as an
- * adult (stage +0x52 >= 4), Tamapoints +0x20 16 bit). Meets / On before hatching or after the pet left: not known. */
+ * adult (stage +0x52 >= 4), Tamapoints +0x20 32 bit, at most 99999 - 2027-01-02: the games add with a word load/store and
+ * clamp at 99999 (On 0x2015274c, M!X 0x2009a50); TamaNest had treated it as 16 bit with 65535). Meets / On before hatching or after the pet left: not known. */
 typedef struct { int hun, hunmax, hap, hapmax; uint32_t pts, ptsmax; int cm; } PetNow;   /* cm: care mistakes, -1 = not known */
 #include "mix_pet.h"
 /* M!X away from home (2026-12-22, owner: the bars went away in the food menu). The room flag (mix_room) is off in every
@@ -2398,7 +2399,7 @@ static bool pet_now(PetNow *o)
         o->hun=mix_read_param(s_emu,mix_pet,5,1); o->hunmax=6;
         o->hap=mix_read_param(s_emu,mix_pet,0x11,1);
         o->hapmax=mix_read_param(s_emu,mix_pet,0x52,1)>=4?100:30;
-        o->pts=(uint32_t)mix_read_param(s_emu,mix_pet,0x20,2); o->ptsmax=65535;
+        o->pts=(uint32_t)mix_read_param(s_emu,mix_pet,0x20,4); o->ptsmax=99999;
         o->cm=mix_read_param(s_emu,mix_pet,0x14,1);   /* care mistakes (the Meets/On place; Mac 2026-12-30: counts on the M!X too) */
         return true;
     }
@@ -2407,7 +2408,7 @@ static bool pet_now(PetNow *o)
         if (st < 1 || fl < 0 || (fl & 0x10)) return false;
         o->hun = t18g_param_rd(0x05, 1); o->hunmax = 6;
         o->hap = t18g_param_rd(0x11, 1); o->hapmax = st >= 4 ? 100 : 30;
-        o->pts = (uint32_t)t18g_param_rd(0x20, 2); o->ptsmax = 65535;
+        o->pts = (uint32_t)t18g_param_rd(0x20, 4); o->ptsmax = 99999;
         o->cm = t18g_param_rd(0x14, 1);            /* care mistakes (2026-12-26, Mac with On Magic EN: +1 when a call runs out) */
         return true;
     }
@@ -9365,9 +9366,11 @@ static void cls_emu_task(void *arg)
         /* POWER SAVING (2026-12-08, all builds since 2026-12-28; after Rurounik's R3k
          * idea): while SCREEN OFF has blanked the classic (low_power already allows light sleep), nap up to
          * CLS_NAP_MS and then catch the game time up in one burst, like Meets/On. A key (key_isr), a job or a
-         * snapshot wakes it at once; a sound during the burst wakes the screen. Not for the D-Tector (its step
-         * counter samples the motion sensor all the time) or while a Digimon battle is on. */
-        if (s_pet_asleep && s_cls_dark && s_cls_info->motion != CLS_MOT_DTECT && s_cls_info->kind != CLS_PMINI && cls_dm_status() != 2
+         * snapshot wakes it at once; a sound during the burst wakes the screen. Not for the step counters (D-Tector,
+         * D-Power, Pocket Pikachu: they sample the motion sensor every 10 ms; with naps no step counted while the screen
+         * was dark - player reports 2026-12-31) or while a Digimon battle is on. */
+        if (s_pet_asleep && s_cls_dark && s_cls_info->motion != CLS_MOT_DTECT && s_cls_info->motion != CLS_MOT_DPOW
+            && s_cls_info->motion != CLS_MOT_STEP && s_cls_info->kind != CLS_PMINI && cls_dm_status() != 2
             && owed < 2000000LL && !s_emu_job && !s_snap_req && !s_dm_ready && s_emu_running) {
             int64_t n0_ = esp_timer_get_time();
             pm_hold(s_pm_emu, false);
@@ -14771,7 +14774,7 @@ static uint32_t points_edit(uint32_t v0, uint32_t vmax)   /* returns the new val
     }
     uint32_t v = 0;
     for (int i = 0; i < 5; i++) v = v * 10 + (uint32_t)d[i];
-    if (v > vmax) v = vmax;                       /* Meets / On: 65535 at most */
+    if (v > vmax) v = vmax;
     if (v != v0) ESP_LOGI(TAG, "Gotchi Points %lu -> %lu", (unsigned long)v0, (unsigned long)v);
     return v;
 }
@@ -14828,10 +14831,10 @@ static void pts_job(void *a)                       /* emulator task: write the G
 {
     uint32_t v = *(uint32_t *)a;
     if (mix_pet) {
-        if (v<=65535 && mix_at_home(s_emu,mix_pet)) mix_write_param(s_emu,mix_pet,0x20,v,2);
+        if (v<=99999 && mix_at_home(s_emu,mix_pet)) mix_write_param(s_emu,mix_pet,0x20,v,4);
         return;
     }
-    if (s_t18) { t18g_param_wr(0x20, v, 2); return; }
+    if (s_t18) { t18g_param_wr(0x20, v > 99999 ? 99999 : v, 4); return; }
     const CareInfo *c = care_find(s_emu);
     if (!c) return;
     uint8_t *p = care_p(s_emu, c->pts);
@@ -15998,9 +16001,9 @@ static void t18_pet_job(void *arg)
     if (!stage) return;
     if (arg) {
         uint32_t value = (uint32_t)(uintptr_t)arg - 1u;
-        if (value > 65535u) return;
+        if (value > 99999u) return;
         pts_job(&value);
-        t18_job_ok = t18g_param_rd(0x20,2)==(int)value;
+        t18_job_ok = t18g_param_rd(0x20,4)==(int)value;
     } else {
         full_care_t18(NULL);
         t18_job_ok = t18g_param_rd(0x05,1)>=6 && t18g_param_rd(0x11,1)>=(stage>=4 ? 100 : 30);
@@ -16014,7 +16017,7 @@ static void mix_job(void *a)
     if (!a) { mix_job_ok=mix_care(s_emu,mix_pet); return; }
     uint32_t v=(uint32_t)(uintptr_t)a-1u;
     pts_job(&v);
-    mix_job_ok=eg_read(0x20,2)==(int)v;
+    mix_job_ok=eg_read(0x20,4)==(int)v;
 }
 static void full_care_job(void *a) { (void)a; const CareInfo *c = care_find(s_emu); if (c) full_care(c); }
 /* EZMISTAKE (emulator task): arg = new count + 1. Colour games: the CARE table's counter (hunger + 0x0A, P's + 0x0B;
