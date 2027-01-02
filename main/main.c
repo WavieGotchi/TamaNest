@@ -11267,7 +11267,7 @@ static void scan_roms(void)
 #define TITLE_Y    22    /* menu title, just below the clock/battery row (was 40, owner 2026-11-22) */
 #define LIST_Y     36    /* first list row (virtual LCD pixels) */
 #define LIST_PITCH 11
-#define LIST_ROWS  11
+#define LIST_ROWS  10    /* (2027-01-02, owner: an 11th row was cut by the screen's rounded corner) */
 
 /* Clock in the top left of the launcher screens (same row as the battery on the right). */
 static bool shared_time(uint32_t *secs);
@@ -11296,11 +11296,13 @@ static const char *s_title_right;                 /* small text at the right end
  * menu's ink round 16x12), 3x3 panel pixels per pixel like the rest of the menu, through its grid. */
 static void title_flags(void)
 {
-    enum { FW = 18, FH = 14, IW = FW - 2, IH = FH - 2 };
+    enum { FW = 18, FH = 13, IW = FW - 2, IH = FH - 2 };   /* (odd height: the triangle and chevron come to a point) */
     EXT_RAM_BSS_ATTR static uint16_t fl[3][FW * FH];
     static const uint32_t PRIDE[6] = { 0xE40303, 0xFF8C00, 0xFFED00, 0x008026, 0x004DFF, 0x750787 };
     static const uint32_t CHEV[5] = { 0xFFFFFF, 0xF5A9B8, 0x5BCEFA, 0x784F17, 0x000000 };   /* the chevron, inside out */
-    static const uint8_t TRANS_ROW[IH] = { 0, 0, 1, 1, 1, 2, 2, 3, 3, 3, 4, 4 };            /* 2, 3, 2, 3, 2 rows */
+    static const uint8_t TRANS_ROW[IH] = { 0, 0, 1, 1, 2, 2, 2, 3, 3, 4, 4 };               /* 2, 2, 3, 2, 2 rows */
+    static const uint8_t PRIDE_ROW[IH] = { 0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5 };               /* (yellow 1 row, at the point) */
+    static const uint8_t PAL_ROW[IH] = { 0, 0, 0, 0, 1, 1, 1, 2, 2, 2, 2 };                 /* 4, 3, 4 rows */
     static const uint32_t TRANS[5] = { 0x5BCEFA, 0xF5A9B8, 0xFFFFFF, 0xF5A9B8, 0x5BCEFA };
     #define C565(c) RGB565(((c) >> 16) & 255, ((c) >> 8) & 255, (c) & 255)
     const uint16_t frame = PAL[2];
@@ -11312,14 +11314,14 @@ static void title_flags(void)
             const int dy2 = iy * 2 + 1 - IH, ady2 = dy2 < 0 ? -dy2 : dy2;   /* twice the distance from the middle row */
             const int v2 = ix * 2 + ady2;                                  /* twice (x + distance): the chevron bands */
             const int band = v2 < 6 ? 0 : 1 + (v2 - 6) / 3;                  /* white, pink, blue, brown, black */
-            fl[0][i] = band <= 4 ? C565(CHEV[band]) : C565(PRIDE[iy / 2]);
+            fl[0][i] = band <= 4 ? C565(CHEV[band]) : C565(PRIDE[PRIDE_ROW[iy]]);
             fl[1][i] = C565(TRANS[TRANS_ROW[iy]]);
-            uint32_t p = iy < 4 ? 0x000000 : iy < 8 ? 0xFFFFFF : 0x007A3D;
+            uint32_t p = PAL_ROW[iy] == 0 ? 0x000000 : PAL_ROW[iy] == 1 ? 0xFFFFFF : 0x007A3D;
             if (ix * 2 * 3 * IH < IW * (IH - ady2) * 2) p = 0xCE1126;          /* red triangle from the hoist, 1/3 long */
             fl[2][i] = C565(p);
         }
     #undef C565
-    const int y = 17, x0 = VL - 4 - 3 * FW - 2 * 3;   /* (menu pixels; band rows 16..31, the rule at 32) */
+    const int y = 18, x0 = VL - 4 - 3 * FW - 2 * 3;   /* (menu pixels; band rows 16..31, the rule at 32) */
     for (int k = 0; k < 3; k++) ovpic_add(fl[k], FW, FH, (x0 + k * (FW + 3)) * 3, y * 3, FW * 3, FH * 3);
 }
 static void vlcd_title(const char *title)
@@ -11652,7 +11654,6 @@ static int list_top_max(const char *const *items, int n)   /* the last top that 
 static inline int list_rows(int n)
 {
     int r = s_list_rows ? s_list_rows : LIST_ROWS;
-    if (!s_list_rows && s_list_sep > 0 && s_list_sep < n && n >= r) r--;
     return r;
 }
 static void draw_list(const char *title, const char *const *items, int n, int sel, int top)
