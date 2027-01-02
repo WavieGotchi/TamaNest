@@ -20,8 +20,9 @@ constexpr DbLayout bank_layouts[] = {
     {0x10e4c,21,32,21,56,43,13,47}, // Celestial Walker
     {0x10e12,21,33,21,56,43,13,47}, // Astral Sentinel
 };
-static_assert(sizeof(bank_layouts)/sizeof(DbLayout)==DB_EDITIONS);
-static_assert(sizeof(editions)/sizeof(Edition)+1==DB_EDITIONS);
+static_assert(sizeof(bank_layouts)/sizeof(DbLayout)==DB_PENC9);
+// The legacy MOD shares an engine. Color 20th uses native storage.
+static_assert(sizeof(editions)/sizeof(Edition)==DB_PENC9);
 static constexpr bool bank_sane() {
     for(auto b:bank_layouts) {
         if(b.species>64 || b.backup<5 || b.backup-4>DB_WORDS || b.sum>=72) return false;
@@ -91,22 +92,29 @@ void bank_change(uint16_t *p,const DbLayout &b,const DbPet &pet,bool to_rom,
     p[b.sum]=bank_sum(p,b.sum);
 }
 }
+#include "bank20.inc"
 unsigned dmc_bank_count(unsigned edition) {
+    if(edition==DB_20TH)return DB_20_COUNT;
     return edition && edition<=DB_EDITIONS ? bank_layouts[edition-1].species : 0;
 }
 const char *dmc_bank_name(unsigned edition) {
     if(!edition || edition>DB_EDITIONS)return "ALL";
+    if(edition==DB_20TH)return "DIGIMON COLOR 20TH";
     return edition==DB_MOD ? "DMC MOD" : editions[edition-1-(edition>DB_MOD)].title;
 }
 bool dmc_bank_valid(const DbPet *p) {
     if(!p || p->words[0]>=dmc_bank_count(p->edition))return false;
+    if(p->edition==DB_20TH)return p->count==20 && !(p->words[1]&1) &&
+        p->words[18]<15 && p->words[19]<25;
     const auto &b=bank_layouts[p->edition-1];
     return p->count==b.backup-4 && !(p->words[(b.backup==25 || b.backup==27)?2:1]&1u);
 }
-uint64_t dmc_bank_seen(const Dmc *d){return d->bank_seen;}
-void dmc_bank_ack(Dmc *d){d->bank_seen=0;}
+uint64_t dmc_bank_seen(const Dmc *d,unsigned part){return part<3?d->bank_seen[part]:0;}
+void dmc_bank_ack(Dmc *d){for(auto &v:d->bank_seen)v=0;}
 DbInfo dmc_bank_info(Dmc *d) {
     DbInfo info{};
+    if(d->color20())return bank20_info(d);
+    if(!d->bank_edition)return info;
     const auto &b=bank_layout(d);
     info.backup.edition=d->bank_edition;
     info.backup.count=uint8_t(b.backup-4);
@@ -120,13 +128,13 @@ DbInfo dmc_bank_info(Dmc *d) {
         unsigned bit=bank_bit(d,b,i);
         if(bit>=b.species || (used&(uint64_t(1)<<bit)))return info;
         used|=uint64_t(1)<<bit;
-        if(b.album && (p[b.album+bit/16]&(1u<<(bit%16))))info.album|=uint64_t(1)<<i;
+        if(b.album && (p[b.album+bit/16]&(1u<<(bit%16))))info.album[0]|=uint64_t(1)<<i;
     }
     if(!d->good())return info;
     std::memcpy(info.backup.words,p+b.backup,2u*info.backup.count);
     info.readable=info.backup.words[0]==DB_EMPTY || dmc_bank_valid(&info.backup);
-    info.observed=d->bank_seen;
-    if(p[1] && !(p[m.flag]&1u) && r[m.home]==4)info.observed|=uint64_t(1)<<p[4];
+    info.observed[0]=d->bank_seen[0];
+    if(p[1] && !(p[m.flag]&1u) && r[m.home]==4)info.observed[0]|=uint64_t(1)<<p[4];
     const auto h=r+m.home;
     bool home=h[0]==4 && h[1]==4 && !h[2] && !h[3] && !r[m.cursor];
     bool egg=h[0]==3 && h[1]==3 && h[2]==h[3] && (p[m.flag]&1);
@@ -138,6 +146,8 @@ DbInfo dmc_bank_info(Dmc *d) {
     return info;
 }
 bool dmc_bank_art(Dmc *d,unsigned id,DbArt *art) {
+    if(d->color20())return bank20_art(d,id,art);
+    if(!d->bank_edition) return false;
     const auto &b=bank_layout(d);
     if(!art || id>=b.species || !d->good())return false;
     const unsigned sprite=d->rom.read16(2*(b.table+id*b.stride));
@@ -159,6 +169,8 @@ bool dmc_bank_art(Dmc *d,unsigned id,DbArt *art) {
     return d->good();
 }
 size_t dmc_bank_size(void){return sizeof(Saved);}
+size_t dmc_bank_size20(void){return sizeof(Saved20);}
+size_t dmc_bank_image_size(const void *image){return static_cast<const Saved*>(image)->length;}
 static const void *bank_prepare_move(Dmc *d,const DbPet *outgoing,const DbPet *incoming) {
     // Validate the complete records shown to the player. A swap never clears
     // the ROM first and cannot be used to bypass the empty-backup check.
@@ -168,6 +180,7 @@ static const void *bank_prepare_move(Dmc *d,const DbPet *outgoing,const DbPet *i
     const auto info=dmc_bank_info(d);
     if(!info.ready || (outgoing ? std::memcmp(&info.backup,outgoing,sizeof(*outgoing))!=0 :
         info.backup.words[0]!=DB_EMPTY))return nullptr;
+    if(d->color20())return bank20_prepare(d,incoming);
     const bool to_rom=incoming!=nullptr;
     const auto *pet=to_rom ? incoming : outgoing;
     const auto &b=bank_layout(d);
@@ -194,7 +207,8 @@ const void *dmc_bank_prepare_swap(Dmc *d,const DbPet *outgoing,const DbPet *inco
 }
 bool dmc_bank_apply(Dmc *d,const void *prepared) {
     const auto &s=*d->save;
-    if(prepared!=&s || s.checksum!=s.digest() || d->deadline!=s.deadline)return false;
+    if(d->color20())return prepared==&s && d->deadline==s.deadline && d->restore(s);
+    if(!d->bank_edition || prepared!=&s || s.checksum!=s.digest() || d->deadline!=s.deadline)return false;
     const auto &b=bank_layout(d);
     const unsigned pos=layout(*d->ed).pet;
     // Only transfer the mutable suffix. Never write the live partner or replace the CPU.

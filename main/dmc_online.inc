@@ -116,6 +116,7 @@ static bool dc_net_choose(char pin[7],uint8_t mode)
                 const char *title=mode=='K'?"M!X ONLINE":mode=='Z'?"MEETS / ON ONLINE":
                     mode=='J'?"JOGRESS ONLINE":
                     mode=='W'?"XROS WARS ONLINE":
+                    dmc_word_port(mode)?"COLOR 20TH ONLINE":
                     mode==DMC_PORT_PEN?"PENDULUM ONLINE":
                     mode==DMC_PORT_COLOR?"DIGIMON ONLINE":
                     mode>='a' && mode<='z'?u4_title(mode):

@@ -964,6 +964,10 @@ static void paint(Gpce4 &soc,unsigned kind,unsigned y,unsigned height){
         int u=y0<int(y)?int(y):y0,v=y0+h>int(y+height)?int(y+height):y0+h;
         if(l>=r || u>=v)continue;
         uint32_t addr=p[6]|(uint32_t(p[7])<<16);
+        // Color 20th tags a word address with bit 30 for a 16x16 tile
+        // expanded to 48x48. Clip in screen space before mirroring/scaling.
+        const bool small=kind==0 && (addr&0x40000000u);
+        if(small) addr&=~0x40000000u;
         if(kind==1 || kind==2) addr*=2;
         else if(kind!=3) addr=(addr-0x200000u)*2u;
         bool flip=p[11]!=0;
@@ -973,6 +977,13 @@ static void paint(Gpce4 &soc,unsigned kind,unsigned y,unsigned height){
             auto dst=lcd.fb+(sy+18)*128+l;
             if(p[0]==0xfffe){
                 for(int k=0;k<r-l;k++)dst[k]=p[1];
+            } else if(small){
+                const uint32_t line=addr+32*((sy-y0)/3);
+                for(int x=l;x<r;x++){
+                    unsigned col=unsigned(flip?width-1-(x-x0):x-x0)/3;
+                    uint16_t px=soc.m_flash->read16(line+2*col);
+                    if(px!=0x07e0) dst[x-l]=px;
+                }
             } else color_span(*soc.m_flash,dst,row,r-l,flip);
         }
     }
@@ -980,6 +991,35 @@ static void paint(Gpce4 &soc,unsigned kind,unsigned y,unsigned height){
     // Preserve accumulated bands until the whole update is ready.
     for(unsigned tile=(y+18)>>4;tile<=(y+height+17)>>4;tile++)
         lcd.m_dirty[tile]|=0x3f;
+}
+
+bool unsp_device::cable_call(uint16_t target){
+    // The 20th and 1997 routines bit-bang *one* word. Keep the native
+    // record builder, opponent validation, rolls, checksums and results.
+    if(target!=0xe3e7 && target!=0xe469 && target!=0xe45f) return false;
+    auto &g=*static_cast<Gpce4*>(m_bus);
+    auto &w=cable;
+    auto r=m_core->m_r;
+    if(target==0xe3e7){
+        w.tx=uint16_t(r[REG_R1]); w.role=uint8_t(g.ram[0xf25]);
+        w.hold=12000; // visible across the longest 5 ms worker slice
+        ++w.seq;
+        r[REG_R1]=r[REG_R2]=0;
+    } else {
+        if(!w.waiting){w.waiting=true; w.timeout=1500000;}
+        if(!w.incoming && w.timeout){
+            add_lpc(-1); // retry this CALL, never step over a missing word
+            m_core->m_icount=-1;
+            return true;
+        }
+        r[REG_R1]=w.incoming?w.rx:0;
+        r[REG_R2]=w.incoming;
+        r[REG_R3]=0;
+        g.m_port_in[1]|=8;
+        w.incoming=w.waiting=false;
+    }
+    add_lpc(1);
+    return true;
 }
 
 // The clock animation repeatedly rebuilds glyph records and shifts
@@ -993,6 +1033,9 @@ bool unsp_device::sprite_numbered(unsigned delta){
     auto p=soc.ram+0x608+12*slot;
     auto &count=soc.ram[0x7b8];
     if(delta==0x97e){
+        // The mod selects different artwork tables for the two partners.
+        // Let its own resolver fill the descriptor, then batch the drawing.
+        if(soc.m_flash->extra) return false;
         const auto id=read16(sp+2);
         const unsigned base=blit_pc-0x97e;
         if(id>read16(base+11))return false;
@@ -1029,7 +1072,9 @@ bool unsp_device::draw_numbered(){
     for(unsigned j=0;j<n;j++){
         const auto p=soc.ram+0x608+j*12;
         if(p[8]!=1 || p[0]==0xfffe)continue;
-        if(p[7]<0x20 || p[7]>=0x40 || p[11]>1)return false;
+        unsigned hi=p[7];
+        if(soc.m_flash->extra && p[4]==48 && p[5]==48) hi&=~0x4000u;
+        if(hi<0x20 || hi>=0x40 || p[11]>1)return false;
     }
     paint(soc,0,y,height);
     auto &lcd=soc.lcd;

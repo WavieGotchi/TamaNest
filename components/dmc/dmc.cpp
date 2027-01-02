@@ -16,13 +16,12 @@
 
 namespace {
 struct Edition {
-    uint32_t prefix, image;
+    uint32_t prefix, image; // stable index and snapshot IDs, independent of mod contents
     const char *title;
     uint32_t wait, blit;
     uint16_t tick, calls;
     uint16_t debug_idle, debug_status; // cartridge word indices for the two ABC handlers
     bool pendulum=false;
-    uint32_t clean=0; // alternate full-image hash with uninitialized save sectors
 };
 constexpr Edition editions[] = {
     {0xc0f1c9a2,0x2b998d83,"DMC VER.1",     0x230321,0x207ca3,0x850,0,0x4680,0x55be},
@@ -37,8 +36,8 @@ constexpr Edition editions[] = {
     // the power/pendulum variables. Godzilla also moves the entry points.
     {0x2f8d8e2f,0xa0a9ef41,"0 VIRUS BUSTERS",  0x23037f,0,0x85e,0,0x6b89,0x95dc,true},
     {0x9d67ab38,0x4345232b,"1 NATURE SPIRITS", 0x23037f,0,0x85e,0,0x6e37,0x9a2b,true},
-    {0x7eb0e6e3,0xc6e8da50,"2 DEEP SAVERS",    0x23037f,0,0x85e,0,0x6e16,0x9a0a,true,0x81cdba7c},
-    {0xd6171aa0,0x3a05a8b6,"3 NIGHTMARE SOLDIERS",0x23037f,0,0x85e,0,0x6e19,0x9a0d,true,0x8c6f458a},
+    {0x7eb0e6e3,0xc6e8da50,"2 DEEP SAVERS",    0x23037f,0,0x85e,0,0x6e16,0x9a0a,true},
+    {0xd6171aa0,0x3a05a8b6,"3 NIGHTMARE SOLDIERS",0x23037f,0,0x85e,0,0x6e19,0x9a0d,true},
     {0x0588b694,0x9c4300c7,"4 WIND GUARDIANS", 0x23037f,0,0x85e,0,0x706f,0x9552,true},
     {0xd475afad,0x9bac563d,"5 METAL EMPIRE",   0x23037f,0,0x85e,0,0x7075,0x9558,true},
     {0x004b3989,0x7271b666,"6 SAIYU WARRIORS", 0x230384,0,0x85e,5,0x6c30,0x9c96,true},
@@ -46,13 +45,46 @@ constexpr Edition editions[] = {
     {0x271af257,0xc805e278,"PENC GODZILLA",    0x2303ab,0,0x8c6,4,0x7173,0x9687,true},
     {0xc7fe23e5,0x41e06d33,"8 CELESTIAL WALKER",0x230384,0,0x8bc,6,0x7813,0xab2a,true},
     {0x279c4af9,0x9e1d8ca0,"9 ASTRAL SENTINEL", 0x230384,0,0x8bc,6,0x7837,0xaae7,true},
+    {DMC_FP_20TH,0xea622cbe,"DIGIMON COLOR 20TH",0x230321,0x207ca3,0x850,0,0,0},
 };
 constexpr uint32_t penc_bios_hash=0xec200594u;
 constexpr uint32_t initial=2166136261u, bios_hash=0x49cacad7u;
 constexpr size_t block_size=65536;
-/* (TamaNest 2026-12-22) players' cartridge dumps keep their own saved pet in the last 16 KiB (SparseRom::first..total),
- * so their whole-file hash never matched a clean dump ("CHECK 8 MB FILE"). Hash of everything BEFORE that save area,
- * per edition, from the clean dumps; a file whose code and pictures match loads with its own save area. */
+// Each cartridge has a native dispatch table of little-endian, 32-bit
+// word addresses. These slots differ even between Ver.1/2, Ver.4/5,
+// PenC 8/9 and the two-partner 20TH layout. A mod may hook several.
+// Use IDs instead of table order so Bank edition numbers stay unchanged.
+constexpr uint8_t slots[]={6,7,8,9,10,11,19,36,39};
+struct Dispatch {
+    uint32_t id, offset;
+    uint32_t handler[sizeof slots];
+};
+constexpr Dispatch dispatch[] = {
+    {0xc0f1c9a2,0x0c46,{0x205484,0x202b1f,0x204f76,0x201333,0x2060ce,0x2059b7,0x20023f,0x2099dd,0x207d2a}}, // DMC VER.1
+    {0xe05f1c5c,0x0c46,{0x205377,0x202b1f,0x203975,0x201333,0x205fc1,0x2058aa,0x20023f,0x2098d0,0x207c1d}}, // DMC VER.2
+    {0x868e0002,0x0c46,{0x20505c,0x202bc7,0x20558f,0x2013af,0x206ac6,0x205b11,0x20023f,0x209cdc,0x208001}}, // DMC VER.3
+    {0xe42b880b,0x0c46,{0x2054ee,0x202bb3,0x204b60,0x2013af,0x2069d6,0x205a21,0x20023f,0x209bdb,0x207f11}}, // DMC VER.4
+    {0xc2b6a9ab,0x0c46,{0x205503,0x202bb3,0x20502a,0x2013af,0x2069eb,0x205a36,0x20023f,0x209bf0,0x207f26}}, // DMC VER.5
+    {0x2e3ac192,0x0ad4,{0x207796,0x20275a,0x20813b,0x2011be,0x206ed5,0x20597c,0x20022a,0x20ba3f,0x209769}}, // DMC GODZILLA
+    {0x7ec74954,0x0abc,{0x205a79,0x202c3f,0x2005c6,0x2011ac,0x207080,0x205515,0x200226,0x20a48e,0x2085a9}}, // MONSTER HUNTER
+    {0x9cdb84c2,0x195c,{0x203d7c,0x207deb,0x2071e7,0x2083fd,0x2040ec,0x203a1d,0x200f58,0x200d40,0x200d40}}, // DMC XROS WARS
+    {0x2f8d8e2f,0x0aea,{0x201ab9,0x209477,0x202a24,0x204d3d,0x2061c1,0x201fc1,0x2058a9,0x20048e,0x2005f3}}, // 0 VIRUS BUSTERS
+    {0x9d67ab38,0x0c32,{0x201a2e,0x2098c6,0x202972,0x204fef,0x206497,0x201f36,0x204c83,0x200532,0x200697}}, // 1 NATURE SPIRITS
+    {0x7eb0e6e3,0x0da2,{0x201a04,0x2098a5,0x202948,0x204fc5,0x206476,0x201f0c,0x204c59,0x200532,0x20074f}}, // 2 DEEP SAVERS
+    {0xd6171aa0,0x0dba,{0x201a10,0x2098a8,0x202954,0x204fd1,0x206479,0x201f18,0x204c65,0x200532,0x20075b}}, // 3 NIGHTMARE SOLDIERS
+    {0x0588b694,0x0aea,{0x201a84,0x2093ed,0x2029ef,0x204d00,0x206184,0x201f8c,0x20586c,0x20048e,0x2005f3}}, // 4 WIND GUARDIANS
+    {0xd475afad,0x0aea,{0x201a8d,0x2093f3,0x2029f8,0x204d0c,0x206190,0x201f95,0x205878,0x20048e,0x2005f3}}, // 5 METAL EMPIRE
+    {0x004b3989,0x0c2c,{0x201aa4,0x209b31,0x2087c6,0x20498d,0x206258,0x201fac,0x2054f9,0x20052f,0x200694}}, // 6 SAIYU WARRIORS
+    {0x8b67f6fb,0x0c2c,{0x201a6c,0x209ae9,0x20878e,0x204955,0x206220,0x201f74,0x2054c1,0x20052f,0x200694}}, // 7 TOHO BRAVES
+    {0x271af257,0x141c,{0x201968,0x209527,0x204771,0x204e8e,0x2087dc,0x202010,0x2059d9,0x20086d,0x200a8c}}, // PENC GODZILLA
+    {0xc7fe23e5,0x0aea,{0x202b93,0x20a9ac,0x209b3a,0x204bca,0x206464,0x201de2,0x20575f,0x20048e,0x200607}}, // 8 CELESTIAL WALKER
+    {0x279c4af9,0x0aea,{0x202b93,0x20a969,0x209444,0x20483c,0x206488,0x201de2,0x205783,0x20048e,0x200607}}, // 9 ASTRAL SENTINEL
+    {DMC_FP_20TH,0x0c46,{0x23b6b7,0x239932,0x23af09,0x230491,0x21426f,0x23dc8b,0x20023f,0x2099dd,0x207d2a}}, // DIGIMON COLOR 20TH
+};
+static_assert(sizeof dispatch/sizeof *dispatch==sizeof editions/sizeof *editions);
+static_assert(0x195c+4*(39+1)<=DMC_LAYOUT_OFFSET+DMC_LAYOUT_SIZE);
+
+// Reference bodies only for the explicit dmc_modified() diagnostic.
 struct Body { uint32_t prefix, body; };
 constexpr Body bodies[] = {
     {0xc0f1c9a2,0xf24258dd},{0xe05f1c5c,0x37fb8591},{0x868e0002,0x38f7747e},{0xe42b880b,0xd1f24a91},
@@ -65,21 +97,12 @@ uint32_t body_hash(uint32_t prefix) {
     for(const auto &b: bodies) if(b.prefix==prefix) return b.body;
     return 0;
 }
-/* (TamaNest 2026-12-22) English patches: V3's patch also changes 8 bytes in the first block (0x8836, a table well away
- * from the ABC handlers), so its start fingerprint differs; tested on the Mac core like the other patched versions. */
-/* The legacy fan mod is built on Ver.1 and keeps its start, so TamaNest tells it apart by its block 0x1a
- * (main.c rom_identify) and passes DMC_FP_MOD; it runs with Ver.1's addresses under its own name. */
+// Keep old RIX and save identifiers. The separate legacy Ver.1 Bank
+// still uses DMC_FP_MOD for cartridges with the known alternate artwork.
 struct Alias { uint32_t fp, edition; const char *title; };
-/* (TamaNest 2026-12-29) Digimon Color "Ver. REVIVAL" (a player's Color20TH_v1.28_EN_AllEggsOpen.bin): an English fan edition
- * built on Ver.1 (same start-up addresses), with its own hooks inside the sprite routine - see blit_ok(). */
-#ifndef DMC_REVIVAL
-#define DMC_REVIVAL 0   /* (owner 2026-12-29: not in this release - it runs, but not snappy enough yet) */
-#endif
-constexpr Alias aliases[] = { {0x685e8449,0x868e0002,nullptr}, {DMC_FP_V6,0xc0f1c9a2,"DMC VER.6"}
-#if DMC_REVIVAL
-    , {0xc8c8f78au,0xc0f1c9a2,"DMC REVIVAL EN"}
-#endif
-};
+/* (TamaNest 2027-01-02) Rurounik's R104/R105: the 20th edition is its own edition (DMC_FP_20TH, found by its dispatch
+ * layout), so the old "Ver. REVIVAL" alias to Ver.1 is gone; the legacy fan mod keeps TamaNest's name DMC VER.6. */
+constexpr Alias aliases[] = { {DMC_FP_20TH_JP1,DMC_FP_20TH,nullptr}, {0x685e8449,0x868e0002,nullptr}, {DMC_FP_V6,0xc0f1c9a2,"DMC VER.6"} };
 /* (TamaNest 2026-12-29) the native sprite drawing copies Bandai's routine (words blit-0x300 .. blit+0x100). A cartridge
  * that changed it (Ver. REVIVAL hooks two calls into it) draws the normal way; the English patches of Ver.1-6 leave it as is. */
 struct BlitCode { uint32_t prefix, hash; };
@@ -147,6 +170,8 @@ struct Saved {
     }
 };
 static_assert(std::is_trivially_copyable_v<Saved>);
+struct Saved20 : Saved { uint8_t extra[SparseRom::extra_size]; };
+static_assert(sizeof(Saved20)==sizeof(Saved)+SparseRom::extra_size);
 constexpr uint32_t magic=0x434d4454, version=1;
 }
 
@@ -155,8 +180,8 @@ struct Dmc {
     unsp_20_device c;
     SparseRom rom;
     const Edition *ed;
-    uint8_t bank_edition;
-    uint64_t bank_seen; // UI progress since the last checkpoint. Never serialized into Saved.
+    uint8_t bank_edition, bank_slot;
+    uint64_t bank_seen[3]; // UI progress since the last checkpoint. Never serialized into Saved.
     void (*release)(void *);
     uint8_t *bios;
     Saved *save;
@@ -167,7 +192,6 @@ struct Dmc {
     uint32_t settings_us; // transient key pulse, never part of a checkpoint
     // UI metadata only. Never change the version 1 checkpoint layout.
     uint32_t pet_addr;
-    bool modified=false;   // TamaNest 2026-12-22: the file is a patched cartridge (not a clean or played dump)
     uint32_t blit_hash=0;  // TamaNest 2026-12-29: hash of the sprite routine (blit_ok)
     // TamaNest 2026-12-30/31 (PINK POOP): where the poop pictures are, as the cartridge has them, and the pink copies
     uint32_t poop_at[4]{};
@@ -177,7 +201,28 @@ struct Dmc {
     uint16_t pet_species;
     bool pet_flip;
 
-    DmcResult load(const char *image, const char *mask, void *(*alloc)(size_t)) {
+    bool color20() const { return ed->prefix==DMC_FP_20TH; }
+    // Retail snapshots keep their exact ABI and checksum. The additional
+    // pages follow the same snapshot for disk saves and network rollback.
+    size_t save_size() const { return color20()?sizeof(Saved20):sizeof(Saved); }
+    void init_save(void *buffer){
+        if(color20()) save=new(buffer) Saved20{};
+        else save=new(buffer) Saved{};
+    }
+    DmcResult load(const char *image, const char *mask, uint32_t hint, void *(*alloc)(size_t)) {
+        // Reuse the first page for detection, even on a direct open or a stale
+        // ROM index. dmc_close owns the file and scratch on every early return.
+        rom.scratch=static_cast<uint8_t*>(alloc(block_size));
+        if(!rom.scratch) return DMC_NOMEM;
+        rom.file=std::fopen(image,"rb");
+        if(!rom.file) return DMC_IO;
+        auto buf=rom.scratch;
+        if(std::fread(buf,1,block_size,rom.file)!=block_size) return DMC_IO;
+        ed=lookup(dmc_identify(buf+DMC_LAYOUT_OFFSET,DMC_LAYOUT_SIZE));
+        if(!ed) return DMC_IMAGE;
+        const unsigned number=1+(ed-editions);
+        const bool legacy=hint==DMC_FP_MOD && ed->prefix==DMC_FP_V1;
+        bank_edition=color20() ? uint8_t(DB_20TH) : legacy ? uint8_t(DB_MOD) : uint8_t(number+(number>=DB_MOD));
         bios=static_cast<uint8_t*>(alloc(block_size));
         if(!bios) return DMC_NOMEM;
         FILE *f=std::fopen(mask,"rb");
@@ -185,25 +230,23 @@ struct Dmc {
         bool ok=exact(f,bios,block_size);
         std::fclose(f);
         if(!ok || hash(bios,block_size)!=(ed->pendulum ? penc_bios_hash : bios_hash)) return DMC_BIOS;
-        save=static_cast<Saved*>(alloc(sizeof(Saved)));
-        if(!save) return DMC_NOMEM;
-        new(save) Saved{};
-        rom.scratch=static_cast<uint8_t*>(alloc(block_size));
-        if(!rom.scratch) return DMC_NOMEM;
-        f=std::fopen(image,"rb");
-        if(!f) return DMC_IO;
-        auto buf=rom.scratch;
+        void *buffer=alloc(save_size());
+        if(!buffer) return DMC_NOMEM;
+        init_save(buffer);
+        if(color20()){
+            rom.extra=static_cast<uint8_t*>(alloc(SparseRom::extra_size));
+            if(!rom.extra) return DMC_NOMEM;
+        }
+        f=rom.file;
         bool streaming=false;
-        uint32_t digest=initial, body=0;
         DmcResult r=DMC_OK;
         for(unsigned i=0;i<128;i++) {
-            if(std::fread(buf,1,block_size,f)!=block_size) {r=DMC_IO; break;}
-            uint8_t used=0;
-            for(size_t j=0;j<block_size;++j) {
-                if(i==127 && j==SparseRom::first-127u*block_size) body=digest;   // (TamaNest) hash so far = before the save area
-                digest=(digest ^ buf[j])*16777619u;
-                used|=buf[j];
+            if(i && std::fread(buf,1,block_size,f)!=block_size) {r=DMC_IO; break;}
+            if(rom.extra){
+                if(i==126) std::memcpy(rom.extra,buf+0x3000,0x8000);
+                if(i==127) std::memcpy(rom.extra+0x8000,buf+0x3000,0x9000);
             }
+            const bool used=std::any_of(buf,buf+block_size,[](uint8_t x){return x!=0;});
             if(i==127) std::memcpy(rom.nv,buf+0xc000,sizeof rom.nv);
             if(used) {
                 auto ptr=streaming?nullptr:static_cast<uint8_t*>(alloc(block_size));
@@ -217,16 +260,12 @@ struct Dmc {
                 }
             }
         }
-        const bool same_body=body && body==body_hash(ed->prefix);   // (TamaNest) a played cartridge: only its save area differs
-        /* (TamaNest 2026-12-22) a translation patch rewrites text and pictures (English patches: blocks 0x08-0x2c), so
-         * neither hash matches; the version is known from the start of the file, so it runs as a modified cartridge.
-         * A short or longer file is still refused. */
-        modified=digest!=ed->image && (!ed->clean || digest!=ed->clean) && !same_body;
         if(r==DMC_OK && (std::fgetc(f)!=EOF || std::ferror(f))) r=DMC_IMAGE;
-        if(streaming) rom.file=f;
-        else {std::fclose(f);release(rom.scratch);rom.scratch=nullptr;}
-        if(r!=DMC_OK) return r;
-        return DMC_OK;
+        if(!streaming) {
+            std::fclose(f); rom.file=nullptr;
+            release(rom.scratch); rom.scratch=nullptr;
+        }
+        return r;
     }
     // Xros Wars startup expects a six-word animation table at DS:0001.
     // The 221017A mask has no initializers for it. Restore only the empty
@@ -271,8 +310,14 @@ struct Dmc {
         c.m_lcd_fill=[](void *p,uint16_t v,uint32_t n){return static_cast<Gpce4*>(p)->lcd_fill_pixels(v,n);};
         c.m_lcd_push=[](void *p,const uint16_t *v,uint32_t n){return static_cast<Gpce4*>(p)->lcd_push_pixels(v,n);};
         c.m_lcd_fill_opaque=c.m_lcd_push_opaque=&g;
-        const uint32_t blit=blit_ok() ? ed->blit : 0;
-        c.wait_pc=ed->wait; c.blit_pc=blit; c.band_pc=blit?blit-0x26e:0;
+        // IOB0/1 are unbridged on a normal 20th. JP1-On is selected
+        // by the cartridge itself. Leave IOB3 (contact) and USB alone.
+        if(color20()) g.m_port_in[1]&=~3u;
+        c.color20=color20();
+        // (TamaNest) a mod that changed the sprite routine draws the normal way (blit_ok); the 20th's own drawing is
+        // handled natively by Rurounik's color20 path
+        const uint32_t blit=(color20() || blit_ok()) ? ed->blit : 0;
+        c.wait_pc=ed->wait; c.blit_pc=blit; c.band_pc=blit && !color20()?blit-0x26e:0;
         c.random_pc=0x200000u | c.read16(c.wait_pc+1);
         c.tick_addr=ed->tick; c.callset=ed->calls; c.pendulum=ed->pendulum;
         c.debug_idle=0x200000u+ed->debug_idle;
@@ -318,8 +363,28 @@ static unsigned contact_base(const Dmc *d) {
         default: return 0xcb6;
     }
 }
+static uint8_t word_port(const Dmc *d) {
+    const auto r=d->g.ram;
+    if(!d->color20() || r[0xc88]!=0x0b || r[0xed8]!=6) return 0;
+    switch(r[0xf25]){
+    case 0: return DMC_PORT_OTHER;
+    case 1: return DMC_PORT_SINGLE;
+    case 2: case 3: return DMC_PORT_COPY;
+    case 4: return DMC_PORT_TAG;
+    default:return 0;
+    }
+}
 DmcPins dmc_pins(const Dmc *d) {
     const auto &g=d->g;
+    const auto &w=d->c.cable;
+    if(w.hold) return {0,true,false};
+    if(uint8_t mode=word_port(d)){
+        // SINGLE and TAG advertise their mode before the native intro
+        // releases B. Freezing here would also freeze the 64 Hz countdown.
+        // Only gate the initial contact. Later turns use the cable state.
+        const bool intro=(mode==DMC_PORT_SINGLE || mode==DMC_PORT_TAG) && g.ram[0xec6];
+        return {mode,false,!w.incoming && (w.seq ? w.waiting : !intro)};
+    }
     DmcPins pins{0,(g.m_iob_direction&8)!=0,false};
     if(pins.driving || !(g.m_interrupt_ctrl&0x2000) || !dmc_screen_on(d)) return pins;
     const unsigned base=contact_base(d);
@@ -343,12 +408,31 @@ DmcPins dmc_pins(const Dmc *d) {
 // The guest still constructs all records, checks the opcode and checksum,
 // and computes the outcome. Reject malformed frames before writing any RAM.
 bool dmc_contact_read(const Dmc *d,uint8_t service,uint8_t *bytes) {
+    if(dmc_word_port(service)){
+        const auto &w=d->c.cable;
+        if(!d->color20() || !w.seq) return false;
+        uint16_t data[8]={0x4744,0x3032,uint16_t(0x30+w.seq-1),service,w.tx,w.role,0,0};
+        data[7]=digi_contact::checksum(data);
+        std::memcpy(bytes,data,sizeof data);
+        return true;
+    }
     return digi_contact::encode(d->g.ram+contact_base(d)+20,service,bytes);
 }
 bool dmc_contact_write(Dmc *d,uint8_t service,const uint8_t *bytes) {
     const auto pins=dmc_pins(d);
     if(!pins.ready || !service || pins.service!=service) return false;
     uint16_t words[8];
+    if(dmc_word_port(service)){
+        auto &w=d->c.cable;
+        std::memcpy(words,bytes,sizeof words);
+        if(words[0]!=0x4744 || words[1]!=0x3032 || words[2]!=0x30+w.seq || words[3]!=service ||
+           words[5]!=(d->g.ram[0xf25]^(service==DMC_PORT_COPY)) || words[6] ||
+           words[7]!=digi_contact::checksum(words)) return false;
+        if(w.seq>=(service==DMC_PORT_OTHER?4:20)) return false;
+        if(!w.seq) d->g.m_port_in[1]&=~8u;
+        w.incoming=true; w.rx=words[4]; ++w.seq;
+        return true;
+    }
     if(!digi_contact::decode(bytes,service,words)) return false;
     auto *rx=d->g.ram+contact_base(d);
     std::memcpy(rx+2,words,sizeof words);
@@ -358,7 +442,38 @@ bool dmc_contact_write(Dmc *d,uint8_t service,const uint8_t *bytes) {
 bool dmc_header(uint32_t v0,size_t size) {
     return size==SparseRom::total && (v0==0x0b08da88u || v0==0x2042da88u || v0==0xda889a90u);
 }
-bool dmc_modified(const Dmc *d) { return d && d->modified; }
+bool dmc_color20(const Dmc *d) { return d->color20(); }
+// L/R on JP1 uses a real two-second C to keep the saved partners.
+bool dmc_native_c(const Dmc *d) { return d->color20() && d->g.ram[0xc88]==0x27 && !d->g.ram[0xc8a]; }
+uint32_t dmc_identify(const uint8_t *window,size_t size) {
+    if(!window || size<DMC_LAYOUT_SIZE) return 0;
+    uint32_t id=0;
+    unsigned best=sizeof slots/2;
+    for(const auto &entry:dispatch){
+        unsigned matches=0;
+        for(size_t i=0;i<sizeof slots;++i){
+            // Several tables are only halfword aligned.
+            const auto *p=window+(entry.offset-DMC_LAYOUT_OFFSET)+4*slots[i];
+            const uint32_t addr=p[0] | uint32_t(p[1])<<8 | uint32_t(p[2])<<16 | uint32_t(p[3])<<24;
+            matches+=addr==entry.handler[i];
+        }
+        if(matches>best){best=matches;id=entry.id;}
+        else if(matches==best) id=0; // never guess which save layout to write
+    }
+    return id;
+}
+bool dmc_modified(const Dmc *d) {
+    if(!d || d->color20()) return false;
+    // Diagnostic only. Preserve the public API without scanning the image
+    // on boot or treating a played cartridge's save sectors as a patch.
+    uint32_t digest=initial;
+    for(uint32_t off=0;off<SparseRom::first;off+=4096){
+        const auto *p=d->rom.ptr(off);
+        if(p) digest=hash(p,4096,digest);
+        else for(unsigned j=0;j<4096;++j) digest*=16777619u; // sparse zero page
+    }
+    return digest!=body_hash(d->ed->prefix);
+}
 const char *dmc_title(uint32_t fp) {
     for(const auto &a: aliases) if(a.fp==fp && a.title) return a.title;
     auto ed=lookup(fp);
@@ -367,16 +482,11 @@ const char *dmc_title(uint32_t fp) {
 DmcResult dmc_open(Dmc **out,const char *image,const char *mask,uint32_t fp,
                    void *(*alloc)(size_t),void (*release)(void *)) {
     *out=nullptr;
-    auto ed=lookup(fp);
-    if(!ed) return DMC_IMAGE;
     auto mem=alloc(sizeof(Dmc));
     if(!mem) return DMC_NOMEM;
     auto d=new(mem) Dmc{};
-    d->release=release; d->ed=ed;
-    const unsigned number=1+(ed-editions);
-    d->bank_edition=fp==DMC_FP_MOD ? uint8_t(DB_MOD) : uint8_t(number+(number>=DB_MOD));
-    if(fp==0xc8c8f78au) d->bank_edition=0;   // (TamaNest 2026-12-29) Ver. REVIVAL: own roster - no Digimon Bank
-    auto r=d->load(image,mask,alloc);
+    d->release=release;
+    auto r=d->load(image,mask,fp,alloc);
     if(r!=DMC_OK){dmc_close(d);return r;}
     d->boot(); *out=d;
     return DMC_OK;
@@ -386,6 +496,7 @@ void dmc_close(Dmc *d) {
     auto release=d->release;
     for(auto p:d->rom.blocks) if(p) release(const_cast<uint8_t*>(p));
     if(d->rom.file) std::fclose(d->rom.file);
+    if(d->rom.extra) release(d->rom.extra);
     if(d->rom.scratch) release(d->rom.scratch);
     if(d->bios) release(d->bios);
     if(d->save) {d->save->~Saved(); release(d->save);}
@@ -422,6 +533,14 @@ bool dmc_step(Dmc *d,uint32_t us,uint8_t keys) {
 }
 bool dmc_step_audio(Dmc *d,uint32_t us,uint8_t keys,uint64_t origin_ns,DmcToneSink emit) {
     auto &g=d->g; auto &c=d->c;
+    if(c.color20){
+        auto &w=c.cable;
+        const bool driving=w.hold!=0;
+        w.hold=w.hold>us?w.hold-us:0;
+        w.timeout=w.timeout>us?w.timeout-us:0;
+        if(word_port(d)) keys&=~1u; // reserve A for the online shortcut
+        else if(!driving && w.seq){w={}; g.m_port_in[1]|=8;}
+    }
     if(d->settings_us || (keys&DMC_SETTINGS))keys=settings_key(d,keys,us);
     // The three keys are active low. IOA1 is active HIGH and stays
     // low at rest, or the original BIOS keeps counting phantom shakes.
@@ -456,7 +575,7 @@ bool dmc_step_audio(Dmc *d,uint32_t us,uint8_t keys,uint64_t origin_ns,DmcToneSi
 }
 const uint16_t *dmc_screen(const Dmc *d) {return d->g.lcd.fb+DMC_LCD_TOP*DMC_PITCH;}
 bool dmc_screen_on(const Dmc *d) {return d->g.lcd.display_on && !d->g.lcd.sleep;}
-// Only the full-image-verified editions in editions[] reach this API.
+// The selected dispatch layout also determines the native pet addresses.
 // The home state is followed by its previous state and the current page.
 namespace {
 struct PetLayout {
@@ -478,17 +597,21 @@ PetLayout layout(const Edition &e) {
 // Slot 9 follows the background and the eight icons on the home screen.
 // Keep the address, not a crop of the LCD. A menu or an opponent cannot
 // replace this pose. Never hold a pointer to an evictable ROM page.
+void bank20_observe(Dmc *d);
 void remember_pet(Dmc *d) {
     const auto m=layout(*d->ed);
     auto r=d->g.ram, p=r+0x608+9*12;
-    if(r[m.home]==4 && r[m.home+1]==4 && r[m.pet]==0x9876 && !r[m.pet+m.flag] &&
+    if(d->color20())bank20_observe(d);
+    else if(r[m.home]==4 && r[m.home+1]==4 && r[m.pet]==0x9876 && !r[m.pet+m.flag] &&
        r[m.pet+4]<dmc_bank_count(d->bank_edition))
-        d->bank_seen |= uint64_t(1)<<r[m.pet+4];
+        d->bank_seen[0] |= uint64_t(1)<<r[m.pet+4];
     if(r[m.home]!=4 || r[m.home+1]!=4 || r[m.home+2] || r[m.pet]!=0x9876 ||
        r[m.pet+m.flag] || r[0x7b8]<10 || r[0x7b8]>36 ||
        p[8]!=1 || p[4]!=48 || p[5]!=48 || p[11]>1 || p[0]>=0xfffe ||
        int16_t(p[3])<12 || p[3]>36)return;
     uint32_t addr=p[6]|(uint32_t(p[7])<<16);
+    const bool small=d->color20() && (addr&0x40000000u);
+    if(small) addr&=~0x40000000u;
     if(d->ed->blit){
         if(addr<0x200000u || addr>=0x400000u)return;
         addr-=0x200000u;
@@ -497,8 +620,8 @@ void remember_pet(Dmc *d) {
         if(addr>=SparseRom::total/2)return;
         addr*=2;
     }
-    if(addr<0x80000u || addr>SparseRom::first-48*48*2 || (addr&1))return;
-    d->pet_addr=addr;
+    if(addr<(d->color20()?0x40000u:0x80000u) || addr>SparseRom::first-48*48*2 || (addr&1))return;
+    d->pet_addr=addr|unsigned(small);
     d->pet_species=r[m.pet+4];
     d->pet_flip=p[11]!=0;
 }
@@ -511,7 +634,9 @@ bool dmc_pet(Dmc *d,uint16_t *pixels,uint16_t key,uint8_t *w,uint8_t *h) {
     if(!d->pet_addr || p[0]!=0x9876 || p[4]!=d->pet_species || p[m.flag])return false;
     int l=48,t=48,r=0,b=0;
     for(int y=0;y<48;y++)for(int x=0;x<48;x++){
-        const uint16_t c=d->rom.read16(d->pet_addr+2*(48*y+(d->pet_flip?47-x:x)));
+        int sx=d->pet_flip?47-x:x;
+        unsigned at=d->pet_addr&1 ? 16*(y/3)+sx/3 : 48*y+sx;
+        const uint16_t c=d->rom.read16((d->pet_addr&~1u)+2*at);
         uint16_t out=key;
         if(c!=0x07e0){ // transparent green used by the native compositor
             l=std::min(l,x); t=std::min(t,y);
@@ -903,7 +1028,7 @@ uint32_t dmc_pages(const Dmc *d) {return d->pages;}
 const uint8_t *dmc_rom_block(const Dmc *d, unsigned i) {return d && i<128 ? d->rom.blocks[i] : nullptr;}
 
 void Dmc::capture(Saved &s) const {
-    s.magic=magic; s.version=version; s.length=sizeof s; s.image=ed->image;
+    s.magic=magic; s.version=version; s.length=save_size(); s.image=ed->image;
     s.deadline=deadline; s.now=g.now(); s.spi_next=g.m_spi_tx_next;
     for(int i=0;i<Gpce4::SRC_COUNT;i++) s.next[i]=g.m_timers[i].next;
     s.cpu=*c.m_core;
@@ -915,10 +1040,18 @@ void Dmc::capture(Saved &s) const {
     std::memcpy(s.nv,rom.nv,sizeof s.nv);
     s.lcd=g.lcd; s.lcd.dirty_clear(); // UI invalidation flags are not guest state.
     s.checksum=s.digest();
+    if(rom.extra){
+        auto ext=static_cast<Saved20&>(s).extra;
+        std::memcpy(ext,rom.extra,SparseRom::extra_size);
+        s.checksum=hash(ext,SparseRom::extra_size,s.checksum);
+    }
 }
 bool Dmc::restore(const Saved &s) {
-    if(s.magic!=magic || s.version!=version || s.length!=sizeof s ||
-       s.image!=ed->image || s.digest()!=s.checksum || s.deadline>s.now ||
+    if(s.magic!=magic || s.version!=version || s.length!=save_size() || s.image!=ed->image) return false;
+    auto ext=rom.extra ? static_cast<const Saved20&>(s).extra : nullptr;
+    uint32_t digest=s.digest();
+    if(rom.extra) digest=hash(ext,SparseRom::extra_size,digest);
+    if(digest!=s.checksum || s.deadline>s.now ||
        s.now-s.deadline>96000000 || s.now>UINT64_MAX/2 ||
        s.state<0 || s.state>Gpce4SpiFlash::COMMAND_FF_CRMR || s.step<0 ||
        s.regs.tx_fifo_entries<0 || s.regs.tx_fifo_entries>8 ||
@@ -927,6 +1060,8 @@ bool Dmc::restore(const Saved &s) {
        (s.regs.spi_tx_armed && (s.spi_next<s.now || s.spi_next>s.now+96000000))) return false;
     for(auto t:s.next) if(t>s.now+96000000) return false;
     if(!g.restore_state(s.regs)) return false;
+    c.cable={};
+    if(color20()) g.m_port_in[1]=(g.m_port_in[1]&~3u)|8;
     g.m_now=s.now; deadline=s.deadline; g.m_spi_tx_next=s.spi_next;
     for(int i=0;i<Gpce4::SRC_COUNT;i++) g.m_timers[i].next=s.next[i];
     *c.m_core=s.cpu;
@@ -936,6 +1071,7 @@ bool Dmc::restore(const Saved &s) {
     spi.m_latch=s.latch; spi.m_statusreg=s.status; spi.m_configreg=s.config;
     std::memcpy(g.ram,s.ram,sizeof s.ram);
     egg_tables();
+    if(rom.extra) std::memcpy(rom.extra,ext,SparseRom::extra_size);
     std::memcpy(rom.nv,s.nv,sizeof s.nv);
     g.lcd=s.lcd; writes=g.lcd.m_px_writes; draw_at=g.now();
     g.lcd.dirty_all();
@@ -966,7 +1102,7 @@ DmcResult dmc_resume(Dmc *d,const char *path) {
         recovery=true;
     }
     if(!f) return errno==ENOENT ? DMC_OK : DMC_IO;
-    bool ok=exact(f,d->save,sizeof(Saved));
+    bool ok=exact(f,d->save,d->save_size());
     std::fclose(f);
     if(!ok || !d->restore(*d->save)) return DMC_BAD_SAVE;
     d->settings_us=0;
@@ -982,7 +1118,7 @@ DmcResult dmc_save(Dmc *d,const char *path) {
     d->capture(*d->save);
     FILE *f=std::fopen(tmp,"wb");
     if(!f) return DMC_IO;
-    bool ok=dma_io(f,d->save,sizeof(Saved),true);
+    bool ok=dma_io(f,d->save,d->save_size(),true);
     if(std::fclose(f)!=0) ok=false;
     if(!ok) {std::remove(tmp);return DMC_IO;}
     // POSIX replaces atomically. FatFs returns EEXIST if the target exists.
@@ -993,6 +1129,34 @@ DmcResult dmc_save(Dmc *d,const char *path) {
 
 #include "dmc_bank.inc"
 bool dmc_bank_supported(const Dmc *d){return d && d->bank_edition!=0;}   // (TamaNest 2026-12-29)
+
+// The patcher's portable save is a pair of non-contiguous regions, not
+// the CPU snapshot. Export only committed flash, never edit the source BIN.
+bool dmc_export20(const Dmc *d,const char *path) {
+    if(!d->color20() || !d->good() || d->g.m_spi_tx_armed || d->g.m_tx_fifo_entries) return false;
+    bool valid=false;
+    for(unsigned off:{0x1000u,0x2000u}){
+        uint16_t record[45];
+        std::memcpy(record,d->rom.nv+off,sizeof record);
+        if(record[0]==0x9876 && bank_sum(record,44)==record[44]) valid=true;
+    }
+    if(!valid) return false;
+    uint8_t header[16]="C20THSAVE1";
+    uint32_t crc=~0u;
+    for(unsigned i=0;i<0x14000;i++){
+        crc^=i<SparseRom::extra_size ? d->rom.extra[i] : d->rom.nv[i-SparseRom::extra_size];
+        for(int k=0;k<8;k++) crc=(crc>>1)^((crc&1) ? 0xedb88320u : 0u);
+    }
+    for(unsigned i=0;i<4;i++) header[12+i]=uint8_t(~crc>>(8*i));
+    FILE *f=std::fopen(path,"wb");
+    if(!f) return false;
+    bool ok=std::fwrite(header,1,sizeof header,f)==sizeof header &&
+            std::fwrite(d->rom.extra,1,SparseRom::extra_size,f)==SparseRom::extra_size &&
+            std::fwrite(d->rom.nv,1,0x3000,f)==0x3000;
+    if(std::fclose(f)!=0) ok=false;
+    if(!ok) std::remove(path);
+    return ok;
+}
 
 #ifdef DMC_TEST
 extern "C" unsigned dmc_test_xros_frame(const Dmc *d) {

@@ -17,6 +17,12 @@ enum { DMC_WIDTH=96, DMC_HEIGHT=96, DMC_PITCH=128, DMC_LCD_TOP=18 };
 enum { DMC_FP_V1 = 0xc0f1c9a2u, DMC_FP_MOD = 0xd6c00006u, DMC_MOD_BLOCK1A = 0xbfbd2e71u };
 enum { DMC_FP_V6 = DMC_FP_MOD, DMC_V6_BLOCK1A = DMC_MOD_BLOCK1A };   /* (TamaNest: the names used in main.c; listed as DMC VER.6) */
 /* FNV-1a of the first 64 KiB provided by the launcher's ROM index. */
+/* Stable edition IDs. Older ROM indexes may contain aliases instead. */
+enum { DMC_FP_20TH = 0x9a2854ecu, DMC_FP_20TH_JP1 = 0x9568ef59u };
+/* Pass this window of an 8 MiB cartridge. Returns zero on an ambiguous
+ * or unknown layout. The caller need not compute any ROM digest. */
+enum { DMC_LAYOUT_OFFSET=0xA00, DMC_LAYOUT_SIZE=4096 };
+uint32_t dmc_identify(const uint8_t *window, size_t size);
 const char *dmc_title(uint32_t fingerprint);
 /* (TamaNest 2026-12-29) false for a cartridge with its own roster (Ver. REVIVAL): no Digimon Bank */
 bool dmc_bank_supported(const Dmc *d);
@@ -65,7 +71,9 @@ enum { DMC_SETTINGS=16 }; // one-shot request for the cartridge's own C menu
 /* Separate discovery groups for the on-cartridge protocols. The
  * service is selected by the guest, including on PenC and Xros Wars. */
 enum { DMC_PORT_OFF=0, DMC_PORT_COLOR='D', DMC_PORT_PEN='P', DMC_PORT_XROS='W', DMC_PORT_JOGRES='J',
+       DMC_PORT_SINGLE='5', DMC_PORT_TAG='6', DMC_PORT_OTHER='7', DMC_PORT_COPY='8',
        DMC_PORT_D3='3', DMC_PORT_ARK='A', DMC_PORT_25='V', DMC_PACKET=16 };
+static inline bool dmc_word_port(uint8_t mode) { return mode>=DMC_PORT_SINGLE && mode<=DMC_PORT_COPY; }
 typedef struct { uint8_t service; bool driving, ready; } DmcPins;
 DmcPins dmc_pins(const Dmc *d);
 /* Exclusive access between dc_pause and resume. Reuse the existing
@@ -74,7 +82,10 @@ bool dmc_online_checkpoint(Dmc *d,bool undo);
 bool dmc_contact_read(const Dmc *d, uint8_t service, uint8_t bytes[DMC_PACKET]);
 bool dmc_contact_write(Dmc *d, uint8_t service, const uint8_t bytes[DMC_PACKET]);
 bool dmc_header(uint32_t first_word, size_t size);
-/* TamaNest 2026-12-22: true when the cartridge file is patched (e.g. an English translation), not a clean or played dump. */
+bool dmc_color20(const Dmc *d);
+bool dmc_native_c(const Dmc *d);
+bool dmc_export20(const Dmc *d,const char *path);
+/* Optional retail patch diagnostic on a paused cartridge. Never used for loading. */
 bool dmc_modified(const Dmc *d);
 DmcResult dmc_open(Dmc **out, const char *image, const char *bios,
                    uint32_t fingerprint, void *(*allocate)(size_t), void (*release)(void *));

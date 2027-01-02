@@ -89,6 +89,7 @@ inline void unsp_device::execute_fxxx_001_group(uint16_t op)
 	{
 		m_core->m_icount -= 9;
 		uint16_t r1 = read16(UNSP_LPC);
+        if (op==0xf063 && color20 && cable_call(r1)) return;
         // The five verified numbered editions have the same drawing routine.
         if (op==0xf060 && blit_pc && accelerate) {
             const unsigned delta=blit_pc-(0x200000u+r1);

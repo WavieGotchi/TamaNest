@@ -16,6 +16,7 @@ typedef struct {
 // PenC battle and Jogress share a signature. The pair negotiates two or four Jogress turns.
 static inline unsigned dc_opcode(uint8_t mode)
 {
+    if(dmc_word_port(mode))return 0x30;
     switch(mode){
     case DMC_PORT_COLOR:return 0;
     case DMC_PORT_PEN:return 0x10;
@@ -26,6 +27,7 @@ static inline unsigned dc_opcode(uint8_t mode)
 }
 static inline unsigned dc_records(uint8_t mode)
 {
+    if(dmc_word_port(mode) && mode!=DMC_PORT_OTHER)return 20;
     return mode==DMC_PORT_JOGRES?2:4;
 }
 static inline unsigned dc_net_count(const DcBattle *b)

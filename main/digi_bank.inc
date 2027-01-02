@@ -40,7 +40,7 @@ static void db_index(DbUi *v,int incoming)
         v->n=(int)dmc_bank_count(v->tab);
         for(int i=0;i<v->n;i++){
             v->items[i]=i;
-            if(u->dex[v->tab-1]&(UINT64_C(1)<<i))v->found++;
+            if(db_found(u,v->tab,i))v->found++;
         }
     }
     v->pages=v->n ? (v->n+DB_CARDS-1)/DB_CARDS : 1;
@@ -86,7 +86,7 @@ static void db_pictures(DbUi *v,Dmc *d)
         if(idx>=v->n)break;
         int k=v->items[idx];
         if(v->dex){
-            if(u->dex[v->tab-1]&(UINT64_C(1)<<k))v->pic[i]=db_cached(v,d,v->tab,k);
+            if(db_found(u,v->tab,k))v->pic[i]=db_cached(v,d,v->tab,k);
         }else if(u->slots[k].edition)v->pic[i]=db_cached(v,d,u->slots[k].edition,u->slots[k].words[0]);
     }
 }
@@ -125,7 +125,7 @@ static void db_example(DbUi *v,int direction)
     int id=v->items[v->page*DB_CARDS+v->cell];
     int wanted=direction && v->examples ? (v->example+direction+v->examples)%v->examples : 0;
     v->example=wanted;v->examples=0;v->source=-1;
-    if(!(u->dex[v->tab-1]&(UINT64_C(1)<<id)))return;
+    if(!(db_found(u,v->tab,id)))return;
     for(int i=0;i<=DB_SLOTS;i++){
         if(i==DB_SLOTS && !v->info.readable)continue;
         const DbPet *p=i==DB_SLOTS?&v->info.backup:u->slots+i;
@@ -271,13 +271,13 @@ static DbResult db_select(DbUi *v,Dmc *d,const char *save)
             v->book.player=(uint32_t)v->choice;
             r=db_commit(&v->book,NULL,NULL);
             if(r!=DB_OK)return r;
-            db_known=v->book.users[v->book.player].dex[v->info.backup.edition-1];
+            db_update_known(&v->book.users[v->book.player],v->info.backup.edition);
         }
         v->bank_tab=v->bank_page=v->dex_tab=v->dex_page=0;
         v->focus=DB_HEAD;v->tab=v->dex?v->info.backup.edition:0;v->page=0;
         db_refresh(v,d,-185);
     }else if(v->mode==DB_IMPORT){
-        r=db_track(d,&v->book,&v->canvas->temp,v->info,v->info.album|v->info.observed);
+        r=db_track(d,&v->book,&v->canvas->temp,v->info,true);
         if(r==DB_OK)db_refresh(v,d,185);
     }else if(v->mode==DB_BACKUP)db_open_head(v,d,false);
     else if(v->mode==DB_PICK)db_pick(v,d);
@@ -513,7 +513,7 @@ static bool db_run(Dmc *d,const char *save)
     v->info=dmc_bank_info(d);
     DbResult result=DB_OK;
     if(v->info.readable)
-        result=db_track(d,&v->book,&v->canvas->temp,v->info,v->info.observed);
+        result=db_track(d,&v->book,&v->canvas->temp,v->info,false);
     dc_release_keys();
 #if CONFIG_TAMANEST_BOARD_LCD154
     /* The LCD gates both touch_enable and touch_panel on s_touch_game.

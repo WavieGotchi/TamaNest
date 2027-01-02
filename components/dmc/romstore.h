@@ -22,6 +22,15 @@ struct SparseRom {
     Over over[8]{};
     uint8_t n_over=0;
     void drop_cache() const { for(auto &t: cache_tag) t=0; }
+    // Color 20th adds eight backup sectors per copy, two album sectors
+    // and the second partner. The last sector (7ff000) is not a save.
+    static constexpr uint32_t extra_size=0x11000;
+    uint8_t *extra=nullptr;
+    uint8_t *extension(uint32_t off) const {
+        if(off-0x7e3000u<0x8000u) return extra+(off-0x7e3000u);
+        if(off-0x7f3000u<0x9000u) return extra+0x8000+(off-0x7f3000u);
+        return nullptr;
+    }
     const uint8_t *uncached(uint32_t off) const {
         if(!backed[off>>16] || fault) return nullptr;
         unsigned sector=off>>12, slot=sector%16;
@@ -42,6 +51,7 @@ struct SparseRom {
     const uint8_t *ptr(uint32_t off) const {
         if (off>=total) return nullptr;
         if (off>=first) return nv+(off-first);
+        if(extra && off>=0x7e3000u) if(auto p=extension(off)) return p;
         auto p=blocks[off>>16];
         return p ? p+(off&65535u) : uncached(off);
     }
@@ -59,12 +69,16 @@ struct SparseRom {
         if(off>=total || backed[off>>16]) return nullptr;
         return reinterpret_cast<const uint16_t*>(ptr(off&~4095u));
     }
+    uint8_t *writable(uint32_t off) {
+        if(off>=first && off<total-(extra ? 0x1000u : 0u)) return nv+(off-first);
+        if(extra) if(auto p=extension(off)) return p;
+        fault=true;
+        return nullptr;
+    }
     void program_byte(uint32_t off, uint8_t v){
-        if(off<first || off>=total){fault=true;return;}
-        nv[off-first]&=v;
+        if(auto p=writable(off)) *p&=v;
     }
     void erase_sector(uint32_t off){
-        if(off<first || off>=total){fault=true;return;}
-        std::memset(nv+((off-first)&~4095u),255,4096);
+        if(auto p=writable(off&~4095u)) std::memset(p,255,4096);
     }
 };

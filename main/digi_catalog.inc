@@ -639,6 +639,68 @@ static const DbSpecies db_roster_mod[]={
     {"MOD SPECIAL 4",NULL,0,0,0},
 };
 
+// Color20TH uses a shared album for 15 eggs. Entries 0-89 use the
+// numbered editions' existing labels, stages, attributes and power.
+static const DbSpecies db_roster_20extra[]={
+    {"SAKUMON",NULL,1,0,0},
+    {"SAKUTTOMON",NULL,2,0,0},
+    {"ZUBAMON",NULL,3,3,34},
+    {"ZUBAEAGERMON",NULL,4,3,90},
+    {"DURAMON",NULL,5,3,155},
+    {"DURANDAMON",NULL,6,3,210},
+    {"HUCKMON",NULL,3,2,34},
+    {"BAOHUCKMON",NULL,4,2,90},
+    {"SAVIORHUCKMON",NULL,5,2,155},
+    {"JESMON",NULL,6,2,210},
+    {"PETITMON",NULL,1,0,0},
+    {"BABYDMON",NULL,2,0,0},
+    {"DRACOMON",NULL,3,2,34},
+    {"COREDRAMON BLUE","COREDRA BLUE",4,3,80},
+    {"WINGDRAMON",NULL,5,3,143},
+    {"SLAYERDRAMON",NULL,6,3,199},
+    {"WARGREYMON",NULL,6,3,199},
+    {"EXAMON",NULL,6,2,238},
+    {"OMNIMON",NULL,6,3,238},
+    {"COREDRAMON GREEN","COREDRA GREEN",4,1,80},
+    {"GROUNDRAMON",NULL,5,1,143},
+    {"BREAKDRAMON",NULL,6,1,199},
+    {"METALGARURUMON","METALGARURU",6,2,199},
+    {"DODOMON",NULL,1,0,0},
+    {"DORIMON",NULL,2,0,0},
+    {"DORUMON",NULL,3,2,27},
+    {"DORUGAMON",NULL,4,2,90},
+    {"DORUGREYMON",NULL,5,2,143},
+    {"ALPHAMON",NULL,6,3,210},
+    {"AGUMON (ANIME)","AGUMON A",3,3,25},
+    {"GREYMON (ANIME)","GREYMON A",4,3,83},
+    {"METALGREYMON (ANIME)","METALGREY A",5,3,135},
+    {"GABUMON (ANIME)","GABUMON A",3,2,25},
+    {"GARURUMON (ANIME)","GARURU A",4,3,77},
+    {"WEREGARURUMON (ANIME)","WEREGARURU A",5,3,135},
+    {"PITIMON",NULL,1,0,0},
+    {"BUKAMON",NULL,2,0,0},
+    {"CORONAMON",NULL,3,3,27},
+    {"FIRAMON",NULL,4,3,80},
+    {"FLAREMON",NULL,5,3,135},
+    {"APOLLOMON",NULL,6,3,199},
+    {"GRACENOVAMON",NULL,6,3,238},
+    {"LUNAMON",NULL,3,2,27},
+    {"LEKISMON",NULL,4,2,80},
+    {"CRESCEMON",NULL,5,2,135},
+    {"DIANAMON",NULL,6,2,199},
+    {"SNOWBOTAMON",NULL,1,0,0},
+    {"NYAROMON",NULL,2,0,0},
+    {"SALAMON",NULL,3,3,27},
+    {"MEICOOMON",NULL,4,0,80},
+    {"MEICRACKMON",NULL,5,3,143},
+    {"RASIELMON",NULL,6,3,210},
+    {"AEGISDRAMON",NULL,6,3,170},
+    {"RUSTTYRANNOMON","RUSTTYRANNO",6,1,200},
+    {"KINGETEMON",NULL,6,1,170},
+    {"TITAMON",NULL,6,1,170},
+    {"PUPPETMON",NULL,6,1,180},
+};
+_Static_assert(sizeof db_roster_20extra/sizeof *db_roster_20extra==DB_20_COUNT-90,"20th catalog");
 typedef struct { const DbSpecies *items;unsigned count; } DbRoster;
 #define DB_ROSTER(k) {db_roster_##k,sizeof(db_roster_##k)/sizeof(*db_roster_##k)}
 static const DbRoster db_rosters[]={
@@ -649,11 +711,19 @@ static const DbRoster db_rosters[]={
     DB_ROSTER(pg),DB_ROSTER(mod),DB_ROSTER(p8),DB_ROSTER(p9)
 };
 #undef DB_ROSTER
-_Static_assert(sizeof db_rosters/sizeof *db_rosters==DB_EDITIONS,"Bank catalog");
+_Static_assert(sizeof db_rosters/sizeof *db_rosters==DB_PENC9,"Bank catalog");
 static const DbSpecies *db_species(unsigned edition,unsigned id)
 {
     static const DbSpecies unknown={"UNKNOWN",NULL,0,0,0};
     if(!edition || edition>DB_EDITIONS)return &unknown;
+    if(edition==DB_20TH){
+        if(id>=DB_20_COUNT)return &unknown;
+        if(id>=90)return db_roster_20extra+id-90;
+        static const uint8_t first[]={0,18,35,55,73};
+        edition=5;
+        while(id<first[edition-1])edition--;
+        id-=first[edition-1];
+    }
     const DbRoster *r=db_rosters+edition-1;
     return id<r->count ? r->items+id : &unknown;
 }

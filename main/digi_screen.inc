@@ -84,7 +84,7 @@ typedef struct {
     int tx,ty,down_x,down_y;
     bool held,scrolling,track,slid;
     int by_edition[DB_EDITIONS+1];
-    int items[DB_SLOTS];
+    int items[DB_20_COUNT];
     int used,n,page,pages,tab,focus,mode,choice,cell,empty,found;
     DbAction action;
     bool dex;
@@ -96,11 +96,11 @@ typedef struct {
 _Static_assert(sizeof(DbUi)<=25u*1024u,"Bank state budget");
 static const char *const db_short[]={
     "ALL","DM 1","DM 2","DM 3","DM 4","DM 5","DM GZ","MH","XROS",
-    "PEN 0","PEN 1","PEN 2","PEN 3","PEN 4","PEN 5","PEN 6","PEN 7","PEN GZ","MOD","PEN 8","PEN 9"
+    "PEN 0","PEN 1","PEN 2","PEN 3","PEN 4","PEN 5","PEN 6","PEN 7","PEN GZ","MOD","PEN 8","PEN 9","20TH"
 };
 /* The old Ver.1 mod stays isolated and accessible under All Versions.
  * Keep retail PenC versions together regardless of their IDs on disk. */
-static const int db_order[]={0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,DB_PENC8,DB_PENC9,17};
+static const int db_order[]={0,1,2,3,4,5,6,7,8,DB_20TH,9,10,11,12,13,14,15,16,DB_PENC8,DB_PENC9,17};
 enum { DB_LAST_TAB=sizeof db_order/sizeof *db_order-1 };
 _Static_assert(sizeof db_short/sizeof *db_short==DB_EDITIONS+1,"Edition captions");
 static bool db_is_pen(unsigned ed){return (ed>=9 && ed<=17) || ed==DB_PENC8 || ed==DB_PENC9;}
@@ -335,7 +335,7 @@ static void db_header(DbUi *v,unsigned tick)
     db_tile(v,5,68,230,37,edge,DB_FACE);
     if(v->dex){
         snprintf(b,sizeof b,"%02d / %02d",v->found,v->n);
-        db_print(v,13,73,b,2,DB_GOLD);
+        db_print(v,13,73,b,v->n>99?1:2,DB_GOLD);
         if(v->tab==(int)ed && v->info.has_album)
             db_button(v,116,72,114,29,"IMPORT ALBUM",DB_GOLD,false);
         else{
@@ -354,7 +354,8 @@ static void db_header(DbUi *v,unsigned tick)
     else if(!filled)db_spark(v,29,87,4,DB_TEAL);
     else if(v->fx!=DB_FLIGHT && v->fx!=DB_CROSS && v->drag!=DB_HEAD)
         db_sprite(v,DB_HEAD,29,100,27,tick,0);
-    snprintf(b,sizeof b,"BACKUP  %s",db_short[ed]);
+    if(ed==DB_20TH)snprintf(b,sizeof b,"20TH  SLOT %u",v->info.slot+1u);
+    else snprintf(b,sizeof b,"BACKUP  %s",db_short[ed]);
     db_center(v,102,75,b,1,DB_MINT);
     db_label(v,102,89,filled?db_tile_name(db_species(ed,p->words[0])):"---",99,DB_ICE);
     bool swap=db_swap_ok(v,v->marked);
@@ -410,7 +411,7 @@ static void db_cards(DbUi *v,unsigned tick)
         int ed=v->dex?v->tab:u->slots[key].edition;
         int id=v->dex?key:u->slots[key].words[0];
         if(i==v->cell && v->fx>=DB_FLIGHT){ed=v->moving;id=v->moving_id;}
-        bool known=!v->dex || (u->dex[v->tab-1]&(UINT64_C(1)<<key));
+        bool known=!v->dex || (db_found(u,v->tab,key));
         const DbSpecies *mon=db_species(ed,id);
         snprintf(b,sizeof b,"%03d",key+1);
         db_print(v,x+3,y+3,b,1,selected?DB_GOLD:DB_LABEL);
@@ -428,7 +429,7 @@ static void db_cards(DbUi *v,unsigned tick)
         }
         if(!v->dex && !v->tab && ed){
             static const char *const code[]={"","D1","D2","D3","D4","D5","DG","MH","XW",
-                                             "P0","P1","P2","P3","P4","P5","P6","P7","PG","MD","P8","P9"};
+                                             "P0","P1","P2","P3","P4","P5","P6","P7","PG","MD","P8","P9","20"};
             db_print(v,x+3,y+14,code[ed],1,ed==v->info.backup.edition?DB_MINT:DB_LABEL);
         }
         db_label(v,x+37,y+40,db_tile_name(mon),70,!known?DB_LABEL:selected?DB_GOLD:DB_ICE);
@@ -531,7 +532,8 @@ static void db_versions(DbUi *v)
         db_center(v,32,y+17,db_short[ed],strlen(db_short[ed])<=4?0:1,sel?DB_DARK:group);
         db_caption(v,59,y+7,name,161,DB_ICE);
         if(v->dex){
-            int found=__builtin_popcountll(u->dex[ed-1]);
+            int found=0;
+            for(unsigned part=0;part<db_parts(ed);part++)found+=__builtin_popcountll(u->dex[ed-1+part]);
             snprintf(b,sizeof b,"%02d / %02u FOUND",found,dmc_bank_count(ed));
         }else snprintf(b,sizeof b,"%03d SAVED",ed?v->by_edition[ed]:v->used);
         db_print(v,59,y+25,b,0,sel?accent:DB_LABEL);
@@ -619,7 +621,7 @@ static void db_profile(DbUi *v,unsigned tick)
     unsigned ed=dex?(unsigned)v->tab:p->edition;
     unsigned id=dex?(unsigned)key:p->words[0];
     const DbSpecies *mon=db_species(ed,id);
-    bool found=!dex || (u->dex[ed-1]&(UINT64_C(1)<<id));
+    bool found=!dex || (db_found(u,ed,id));
     unsigned elapsed=tick-v->opened;
     uint16_t accent=dex?DB_GOLD:DB_MINT;
     char b[48];

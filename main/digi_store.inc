@@ -12,10 +12,11 @@
 #define DB_TEMP DB_DIR "/move.new"
 #define DB_MOVE DB_DIR "/move.txn"
 #define DB_TAG_V1 0x314b4244u
-#define DB_TAG 0x324b4244u
+#define DB_TAG_V2 0x324b4244u
+#define DB_TAG 0x334b4244u
 enum { DB_USERS=4, DB_SLOTS=120 };
 typedef struct {
-    uint64_t dex[DB_EDITIONS];
+    uint64_t dex[DB_EDITIONS+2];
     DbPet slots[DB_SLOTS];
 } DbUser;
 typedef struct {
@@ -31,11 +32,11 @@ typedef struct {
     DbBook book;
 } DbJournal;
 /* DBK1 (R04-R06) has 18 Dex masks and 120 slots per player. DBK2 appends
- * two masks before the slots. Slot bytes, edition IDs and art paths are stable. */
-enum { DB_OLD_DEX=18, DB_OLD_USER=5904, DB_OLD_BOOK=23632 };
+ * two masks. DBK3 adds three masks for the 147 Color20TH entries. Slot bytes, edition IDs and art paths are stable. */
+enum { DB_OLD_DEX=18, DB_OLD_USER=5904, DB_OLD_BOOK=23632, DB_V2_BOOK=23696 };
 _Static_assert(sizeof(DbPet)==48 && DB_OLD_USER==DB_OLD_DEX*8+DB_SLOTS*sizeof(DbPet) &&
                DB_OLD_BOOK==16+DB_USERS*DB_OLD_USER,"Bank legacy layout");
-_Static_assert(sizeof(DbHeader)==168 && sizeof(DbBook)==23696 &&
+_Static_assert(sizeof(DbHeader)==168 && sizeof(DbBook)==23792 &&
                sizeof(DbJournal)==sizeof(DbHeader)+sizeof(DbBook),"Bank disk layout");
 typedef struct {
     uint32_t check;
@@ -71,46 +72,63 @@ static bool db_path_ok(const char *path)
 /* Retain the original magic and checksum in memory until an actual commit.
  * A read-only visit never rewrites bank.dat. The card-change check still
  * compares the exact original file, even when the user edits a slot. */
+static size_t db_disk_size(uint32_t magic)
+{
+    return magic==DB_TAG_V1?DB_OLD_BOOK:magic==DB_TAG_V2?DB_V2_BOOK:sizeof(DbBook);
+}
+static unsigned db_parts(unsigned ed){return ed==DB_20TH?3:1;}
+static bool db_found(const DbUser *u,unsigned ed,unsigned id)
+{
+    return (u->dex[ed-1+id/64]&(UINT64_C(1)<<(id%64)))!=0;
+}
+static void db_mark(DbUser *u,const DbPet *pet)
+{
+    unsigned id=pet->words[0];
+    u->dex[pet->edition-1+id/64]|=UINT64_C(1)<<(id%64);
+}
 static uint32_t db_digest(const DbBook *b)
 {
-    if(b->magic!=DB_TAG_V1)return db_checksum(b,sizeof *b);
+    if(b->magic==DB_TAG)return db_checksum(b,sizeof *b);
     uint32_t h=db_checksum(b,16);
     for(unsigned u=0;u<DB_USERS;u++){
         const DbUser *p=&b->users[u];
-        h=db_continue(h,p->dex,DB_OLD_DEX*sizeof(uint64_t));
+        h=db_continue(h,p->dex,(b->magic==DB_TAG_V1?DB_OLD_DEX:DB_PENC9)*sizeof(uint64_t));
         h=db_continue(h,p->slots,sizeof p->slots);
     }
     return h;
 }
 static bool db_valid(const DbBook *b)
 {
-    if((b->magic!=DB_TAG && b->magic!=DB_TAG_V1) || b->player>=DB_USERS ||
+    if((b->magic!=DB_TAG && b->magic!=DB_TAG_V2 && b->magic!=DB_TAG_V1) || b->player>=DB_USERS ||
        b->check!=db_digest(b))return false;
     for(unsigned u=0;u<DB_USERS;u++){
         const DbUser *p=&b->users[u];
-        for(unsigned e=0;e<DB_EDITIONS;e++)
+        if(p->dex[DB_20TH+1]>>(DB_20_COUNT-128))return false;
+        if(b->magic!=DB_TAG && (p->dex[DB_20TH-1] || p->dex[DB_20TH] || p->dex[DB_20TH+1]))return false;
+        for(unsigned e=0;e<DB_PENC9;e++)
             if((b->magic==DB_TAG_V1 && e>=DB_OLD_DEX && p->dex[e]) ||
                (p->dex[e]>>dmc_bank_count(e+1)))return false;
         for(unsigned i=0;i<DB_SLOTS;i++){
             const DbPet *v=&p->slots[i];
             if(v->edition && (!dmc_bank_valid(v) ||
-               !(p->dex[v->edition-1]&(UINT64_C(1)<<v->words[0]))))return false;
+               !db_found(p,v->edition,v->words[0])))return false;
         }
     }
     return true;
 }
 static bool db_decode(DbBook *b,size_t bytes)
 {
-    if(bytes==DB_OLD_BOOK && b->magic==DB_TAG_V1){
+    if((bytes==DB_OLD_BOOK && b->magic==DB_TAG_V1) || (bytes==DB_V2_BOOK && b->magic==DB_TAG_V2)){
         /* Expand backwards in the original allocation. Move slots first:
-         * for player 1 their source overlaps the two new masks. */
-        const size_t masks=DB_OLD_DEX*sizeof(uint64_t);
+         * for player 1 their source overlaps the new masks. */
+        const unsigned count=b->magic==DB_TAG_V1?DB_OLD_DEX:DB_PENC9;
+        const size_t masks=count*sizeof(uint64_t);
         for(int u=DB_USERS-1;u>=0;u--){
             DbUser *p=&b->users[u];
-            uint8_t *old=(uint8_t *)b+16+(size_t)u*DB_OLD_USER;
+            uint8_t *old=(uint8_t *)b+16+(size_t)u*(masks+sizeof p->slots);
             memmove(p->slots,old+masks,sizeof p->slots);
             memmove(p->dex,old,masks);
-            memset(p->dex+DB_OLD_DEX,0,sizeof p->dex-masks);
+            memset(p->dex+count,0,sizeof p->dex-masks);
         }
     }else if(bytes!=sizeof *b || b->magic!=DB_TAG)return false;
     return db_valid(b);
@@ -168,6 +186,24 @@ static bool db_replace(const char *path,const void *data,size_t size)
     if(db_matches(path,data,size))return true;
     return db_stage(tmp,sizeof tmp,path,data,size) && db_install(path,tmp,data,size);
 }
+/* Keep one verified pre-upgrade book on the SD card. A replay already
+ * contains the exact post-transaction legacy bytes, before expansion. */
+static bool db_archive(const DbBook *b,const void *raw)
+{
+    if(b->magic==DB_TAG)return true;
+    const char *name=b->magic==DB_TAG_V1?DB_DIR "/bank-v1.bak":DB_DIR "/bank-v2.bak";
+    const size_t bytes=db_disk_size(b->magic);
+    struct stat st;
+    if(stat(name,&st)==0)return (size_t)st.st_size==bytes;
+    if(errno!=ENOENT)return false;
+    if(raw)return db_replace(name,raw,bytes);
+    void *disk=db_alloc(bytes);
+    if(!disk)return false;
+    bool ok=db_read(DB_BOOK,disk,bytes) && db_checksum(disk,bytes)==b->check &&
+            db_replace(name,disk,bytes);
+    heap_caps_free(disk);
+    return ok;
+}
 static bool db_apply_files(const DbJournal *j)
 {
     if(j->head.size && !db_replace(j->head.save,j+1,j->head.size))return false;
@@ -181,18 +217,25 @@ static bool db_recover(void)
     struct stat st;
     if(stat(DB_MOVE,&st)!=0)return errno==ENOENT;
     const size_t size=(size_t)st.st_size;
-    const size_t legacy=sizeof(DbHeader)+DB_OLD_BOOK;
-    const bool v1=size==legacy || size==legacy+dmc_bank_size();
-    const size_t prefix=v1 ? legacy : sizeof(DbJournal);
-    if(size!=prefix && size!=prefix+dmc_bank_size())return false;
+    size_t prefix=sizeof(DbJournal);
+    const size_t old=sizeof(DbHeader)+DB_OLD_BOOK,v2=sizeof(DbHeader)+DB_V2_BOOK;
+    if(size==old || size==old+dmc_bank_size())prefix=old;
+    else if(size==v2 || size==v2+dmc_bank_size())prefix=v2;
+    else if(size!=prefix && size!=prefix+dmc_bank_size() && size!=prefix+dmc_bank_size20())return false;
+    const bool legacy=prefix!=sizeof(DbJournal);
     DbJournal *j=db_alloc(sizeof *j+(size-prefix));
     if(!j)return false;
     bool ok=db_read(DB_MOVE,j,size) && j->head.check==db_checksum(j,size) &&
         j->head.size==size-prefix && (!j->head.size || db_path_ok(j->head.save));
     if(ok){
-        if(v1 && j->head.size)memmove(j+1,(uint8_t *)j+prefix,j->head.size);
-        ok=db_decode(&j->book,prefix-sizeof(DbHeader));
-        if(ok && v1){
+        if(legacy && j->head.size)memmove(j+1,(uint8_t *)j+prefix,j->head.size);
+        if(legacy){
+            uint32_t magic=prefix==old?DB_TAG_V1:DB_TAG_V2;
+            ok=j->book.magic==magic && j->book.check==db_checksum(&j->book,db_disk_size(magic)) &&
+               db_archive(&j->book,&j->book);
+        }
+        if(ok)ok=db_decode(&j->book,prefix-sizeof(DbHeader));
+        if(ok && legacy){
             j->book.magic=DB_TAG;
             j->book.check=db_checksum(&j->book,sizeof j->book);
         }
@@ -207,7 +250,7 @@ static bool db_load(DbBook *b)
     struct stat st;
     if(stat(DB_BOOK,&st)==0){
         size_t bytes=(size_t)st.st_size;
-        return (bytes==DB_OLD_BOOK || bytes==sizeof *b) &&
+        return (bytes==DB_OLD_BOOK || bytes==DB_V2_BOOK || bytes==sizeof *b) &&
             db_read(DB_BOOK,b,bytes) && db_decode(b,bytes);
     }
     if(errno!=ENOENT || (mkdir(DB_DIR,0777)!=0 && errno!=EEXIST))return false;
@@ -227,7 +270,7 @@ static bool db_unchanged(const DbBook *b)
     bool ok=fread(hdr,1,sizeof hdr,f)==sizeof hdr && hdr[0]==b->check &&
             hdr[1]==b->magic && hdr[3]==b->revision;
     uint32_t h=ok ? db_checksum(hdr,sizeof hdr) : 0;
-    const size_t bytes=b->magic==DB_TAG_V1 ? DB_OLD_BOOK : sizeof *b;
+    const size_t bytes=db_disk_size(b->magic);
     for(size_t left=bytes-sizeof hdr;ok && left;){
         size_t n=left<sizeof buf ? left : sizeof buf;
         ok=fread(buf,1,n,f)==n;
@@ -257,14 +300,15 @@ static bool db_journal_io(const char *path,bool write,const DbHeader *h,
 static DbResult db_commit(DbBook *b,const char *save,const void *image)
 {
     if(image && (!save || !db_path_ok(save)))return DB_REFUSED;
-    if(!db_unchanged(b))return DB_IO;
+    if(!db_unchanged(b) || !db_archive(b,NULL))return DB_IO;
     b->magic=DB_TAG;
     b->revision++;
     b->check=db_checksum(b,sizeof *b);
     DbHeader head={0};
     if(image){
         memcpy(head.save,save,strlen(save)+1);
-        head.size=(uint32_t)dmc_bank_size();
+        head.size=(uint32_t)dmc_bank_image_size(image);
+        if(head.size!=dmc_bank_size() && head.size!=dmc_bank_size20())return DB_REFUSED;
     }
     head.check=db_continue(db_checksum(&head,sizeof head),b,sizeof *b);
     if(image)head.check=db_continue(head.check,image,head.size);
@@ -322,9 +366,9 @@ static DbResult db_move(DbBook *book,Dmc *d,const char *save,unsigned index,
     if(!image)return DB_REFUSED;
     if(!db_picture(scratch,d,shown->edition,shown->edition,shown->words[0],true))return DB_IO;
     if(action==DB_SWAP && !db_picture(scratch,d,backup->edition,backup->edition,backup->words[0],true))return DB_IO;
-    u->dex[shown->edition-1]|=UINT64_C(1)<<shown->words[0];
+    db_mark(u,shown);
     if(action==DB_SWAP){
-        u->dex[backup->edition-1]|=UINT64_C(1)<<backup->words[0];
+        db_mark(u,backup);
         *slot=*backup;
     }else if(action==DB_PUT)*slot=*shown;
     else memset(slot,0,sizeof *slot);
@@ -336,32 +380,46 @@ static DbResult db_move(DbBook *book,Dmc *d,const char *save,unsigned index,
 /* Harvest stable home poses at existing checkpoint boundaries. No timers, SD
  * access or artwork decoding on the emulation worker. Album import is explicit
  * so switching players cannot copy another player's history. */
-static uint64_t db_known;
-static DbResult db_track(Dmc *d,DbBook *book,DbPortrait *tmp,DbInfo info,uint64_t earned)
+static uint64_t db_known[3];
+static void db_update_known(const DbUser *user,unsigned ed)
+{
+    memset(db_known,0,sizeof db_known);
+    if(ed)memcpy(db_known,user->dex+ed-1,db_parts(ed)*sizeof(uint64_t));
+}
+static DbResult db_track(Dmc *d,DbBook *book,DbPortrait *tmp,DbInfo info,bool import_album)
 {
     unsigned ed=info.backup.edition;
+    if(!ed || ed>DB_EDITIONS)return DB_REFUSED;
     DbUser *u=&book->users[book->player];
-    uint64_t *mask=&u->dex[ed-1], added=earned & ~*mask;
-    if(added){
-        for(unsigned i=0;i<dmc_bank_count(ed);i++){
-            if((added&(UINT64_C(1)<<i)) && !db_picture(tmp,d,ed,ed,i,true))return DB_IO;
+    bool changed=false;
+    for(unsigned part=0;part<db_parts(ed);part++){
+        uint64_t *mask=&u->dex[ed-1+part];
+        uint64_t added=(info.observed[part] | (import_album?info.album[part]:0)) & ~*mask;
+        if(!added)continue;
+        for(unsigned i=part*64;i<(part+1)*64 && i<dmc_bank_count(ed);i++){
+            if((added&(UINT64_C(1)<<(i%64))) && !db_picture(tmp,d,ed,ed,i,true))return DB_IO;
         }
         *mask|=added;
+        changed=true;
+    }
+    if(changed){
         DbResult r=db_commit(book,NULL,NULL);
         if(r!=DB_OK)return r;
     }
-    db_known=*mask;
+    db_update_known(u,ed);
     dmc_bank_ack(d);
     return DB_OK;
 }
 static void db_checkpoint(Dmc *d)
 {
-    if(!(dmc_bank_seen(d)&~db_known))return;
+    bool pending=false;
+    for(unsigned i=0;i<3;i++)pending|=(dmc_bank_seen(d,i)&~db_known[i])!=0;
+    if(!pending)return;
     DbBook *book=db_alloc(sizeof *book);
     DbPortrait *tmp=db_alloc(sizeof *tmp);
     if(book && tmp && db_load(book)){
         DbInfo info=dmc_bank_info(d);
-        if(info.readable && db_track(d,book,tmp,info,info.observed)!=DB_OK)
+        if(info.readable && db_track(d,book,tmp,info,false)!=DB_OK)
             ESP_LOGW(TAG,"Digidex update deferred");
     }
     heap_caps_free(tmp);

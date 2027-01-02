@@ -11,7 +11,7 @@
 #include "penc_motion.h"
 static unsigned dc_stats,dc_drawn_stats;
 enum { DC_RUN, DC_REQUEST, DC_PAUSED, DC_END, DC_FAULT, DC_DONE, DC_NAP_REQUEST, DC_PARKED, DC_RETURN, DC_NET_REQUEST };
-static uint32_t dc_net_offer;   /* (Rurounik R83) the toy waits at BATTLE > CONNECT and no local link is busy */
+static uint32_t dc_net_offer,dc_native_c;   /* (Rurounik R83) the toy waits at BATTLE > CONNECT and no local link is busy; (R104) the 20th's JP1 screen wants a real C */
 static int dc_phase;
 static Dmc *dc_guest;
 static bool dc_light, dc_picture;   /* guarded by s_ready_mtx */
@@ -344,6 +344,7 @@ static void dc_worker(void *unused)
             bool available=dc_net_port(port) && !wire.sent && !wire.received &&
                 !wire.driving && !wire.pending && !wire.closing && !wire.held &&
                 !wire.request_until && !wire.grant && !wire.asked && now>=wire.reserved_until;
+            __atomic_store_n(&dc_native_c,dmc_native_c(d),__ATOMIC_RELEASE);
             __atomic_store_n(&dc_net_offer,available,__ATOMIC_RELEASE);
         }
         /* (2026-12-22) the pet's picture for the game list and the loading screen's walking pet, like the other games:
@@ -1157,7 +1158,7 @@ static void dc_saved(Dmc *d, const char *file)
 {
     if (s_pet_ok) pet_write(file); else dc_thumbnail(d, file);
 }
-static bool dc_export(Dmc *d)
+static bool dc_export(Dmc *d,bool portable)
 {
     char stem[64],path[128];
     snprintf(stem,sizeof stem,"%s",s_game_file);
@@ -1167,11 +1168,11 @@ static bool dc_export(Dmc *d)
     uint32_t stamp;
     if(!shared_time(&stamp))stamp=(uint32_t)(esp_timer_get_time()/1000000);
     for(int n=0;n<100;n++){
-        snprintf(path,sizeof path,"/sdcard/exports/%s_%lu_%02d.sav",stem,(unsigned long)stamp,n);
+        snprintf(path,sizeof path,"/sdcard/exports/%s%s_%lu_%02d.sav",portable?"20TH_":"",stem,(unsigned long)stamp,n);
         struct stat info;
         if(stat(path,&info)==0)continue;
         if(errno!=ENOENT)return false;
-        return dmc_save(d,path)==DMC_OK;
+        return portable ? dmc_export20(d,path) : dmc_save(d,path)==DMC_OK;
     }
     return false;
 }
@@ -1407,6 +1408,31 @@ static bool dc_menu(Dmc *d, const char *save)
             }
             if (!dc_pause(false)) return false;
             tone_reset();
+            if(dmc_color20(d)){
+                char labels[8][32];
+                const char *slots[9];
+                for(unsigned i=0;i<8;i++){
+                    dmc_bank_select20(d,i);
+                    DbInfo info=dmc_bank_info(d);
+                    unsigned id=info.backup.words[0];
+                    const char *name=!info.readable?"UNAVAILABLE":id==DB_EMPTY?"EMPTY":
+                        db_tile_name(db_species(DB_20TH,id));
+                    snprintf(labels[i],sizeof labels[i],"%u  %.24s",i+1,name);
+                    slots[i]=labels[i];
+                }
+                slots[8]=IC_EXPORT " 20TH EXPORT";
+                dc_release_keys();
+                int selected=run_list("20TH BACKUP",slots,9,0);
+                if(!dmc_bank_select20(d,(unsigned)selected)){
+                    bool ok=selected==8 && dc_export(d,true);
+                    dc_set(DC_RUN);
+                    if(selected==8){
+                        if(ok) tool_msg(IC_EXPORT " 20TH BACKUP","PATCHER SAVE IN EXPORTS.",NULL);
+                        else show_error("NO 20TH BACKUP","CHECK SAVE AND SD");
+                    }
+                    return false;
+                }
+            }
             {   /* the theme's own colour (light tone): built-in themes have it; CUSTOM / shared: the lighter of background and text */
                 const uint16_t base = s_theme < THEME_N ? THEMES[s_theme].c[0]
                                     : (db_luma(PAL[0]) > db_luma(PAL[2]) ? PAL[0] : PAL[2]);
@@ -1436,7 +1462,7 @@ static bool dc_menu(Dmc *d, const char *save)
             if (!export_armed) { export_armed = true; continue; }
             export_armed = false;
             const bool paused = dc_pause(false);
-            const bool ok = paused && dc_export(d);
+            const bool ok = paused && dc_export(d,false);
             if (paused) dc_set(DC_RUN);
             if (ok) tool_msg(IC_EXPORT " EXPORT SAVE", "SAVE COPIED TO SD CARD IN EXPORTS.", NULL);
             else show_error("EXPORT FAILED", "CHECK SD CARD");
@@ -1471,7 +1497,7 @@ static void dc_error(DmcResult r, bool pen)
 static void dmc_session(const char *filename)
 {
     if (!db_recover()) { show_error("BANK RECOVERY", "CHECK SD CARD"); return; }   /* (Digimon Bank: finish an interrupted move) */
-    db_known=0;
+    memset(db_known,0,sizeof db_known);
     static EXT_RAM_BSS_ATTR char path[RF_PATH_MAX]; char save[160];
     rom_path(path, sizeof path, filename);
     save_path(save, sizeof save, filename, ".sav");
@@ -1517,6 +1543,7 @@ static void dmc_session(const char *filename)
     tone_reset(); publish_cycles(0); s_game_hz = 96000000;
     s_emu_task_alive = s_emu_running = true;
     __atomic_store_n(&dc_radio_loan,false,__ATOMIC_RELEASE);
+    __atomic_store_n(&dc_native_c,0,__ATOMIC_RELEASE);
     __atomic_store_n(&dc_net_offer,0,__ATOMIC_RELEASE);
     dc_minute_reset();
     dc_set(DC_RUN);
@@ -1556,7 +1583,10 @@ static void dmc_session(const char *filename)
         }
         {   /* (2026-12-22, owner: waking took up to three presses) a napping worker could miss a short press
              * completely: tell it at once */
-            const uint8_t m = (s_quit_key && s_quit_key != s_menu_key ? dc_game_keys(&hostq,dc_game_keys(&host,nest_input(now),now),now) : dc_game_keys(&host,nest_input(now),now))   /* (Rurounik PIX13: a key that woke the board from a timed nap) */ | (now < dc_wake_until ? 1 : 0);
+            const uint8_t physical=nest_input(now);
+            const bool forward=!host.held && (physical&4) && __atomic_load_n(&dc_native_c,__ATOMIC_ACQUIRE);   /* (Rurounik R104: the 20th's JP1 screen takes a real 2 s C) */
+            uint8_t m = (s_quit_key && s_quit_key != s_menu_key ? dc_game_keys(&hostq,dc_game_keys(&host,physical,now),now) : dc_game_keys(&host,physical,now))   /* (Rurounik PIX13: a key that woke the board from a timed nap) */ | (now < dc_wake_until ? 1 : 0);
+            if(forward){host.combo=true; m=physical;} // latch through release, even on L/R exit
             if (m != s_btn_mask && s_emu_task_h) { s_btn_mask = m; xTaskNotifyGive(s_emu_task_h); }
             else s_btn_mask = m;
         }

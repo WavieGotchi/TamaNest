@@ -217,6 +217,16 @@ public:
     bool fault = false;
     bool accelerate = true;
     bool pendulum = false;
+    // Color 20th software UART. Transient cable state is deliberately
+    // independent of the CPU snapshot, including on online rollback.
+    struct Cable {
+        uint32_t hold,timeout;
+        uint16_t tx,rx;
+        uint8_t seq,role;
+        bool incoming,waiting;
+    } cable{};
+    bool color20=false;
+    bool cable_call(uint16_t target);
     uint32_t blit_pc = 0, band_pc = 0, wait_pc = 0, random_pc=0;
     uint32_t callset=0;
     // PenC Godzilla and the PenC 8/9 call the byte-indexed renderer.
