@@ -25,6 +25,10 @@ static const DlcKind PS_KINDS[] = {
     { 4,  0x6B0000, 0x2000, 10, "ITEMS" },      { 6,  0x6F0000, 0x2000, 10, "WALLPAPERS" },
     { 7,  0x710000, 0x8000,  2, "GAMES" },      { 8,  0x720000, 0x8000,  2, "VDP PLACES" },
     { 10, 0x750000, 0x8000,  4, "VDP RECIPES" },
+    /* (2027-01-02) letters and the stamp card, from Paramix Studio 1.7.6 (PS_DL2, by mameise, GPL-3.0: measured by
+     * sending tamaplanet's files to the P's over emulated IR DOWNLOAD). One stamp card at a time: a new one replaces it,
+     * and the pet data gets +0x4B = 0x0C (see dlc_save_flag). Connection recipes share the VDP recipe store. */
+    { 9,  0x730000, 0x0800, 20, "LETTERS" },    { 11, 0x740000, 0x10000, 1, "STAMP CARD" },
 };
 static const struct { int typ, cat, kind; const char *label; } PS_ROUTE[] = {
     { 0x81, 0x02, 0, "MEAL" }, { 0x81, 0x0D, 1, "SNACK" }, { 0x81, 0x33, 2, "CLOTHING" },
@@ -33,12 +37,18 @@ static const struct { int typ, cat, kind; const char *label; } PS_ROUTE[] = {
 };
 static void route_ps(int typ, int cat, const char *id, int flag, const uint8_t *rec, size_t len, int *kind, const char **label)
 {
-    (void)rec; (void)len;
+    /* (2027-01-02, Paramix 1.7.6 PS_DL2) the P's takes records made for it (byte 0xFF = 2) or for the "iD L for P's" (3);
+     * an iD L record (1) it refuses */
+    if (rec && len > 0x200 && rec[0xFF] == 1) { *kind = -1; *label = "MADE FOR THE iD L"; return; }
     if (typ == 0x94 && cat == 0x5B) { *kind = flag == 0x01 ? 7 : 8; *label = flag == 0x01 ? "GAME" : "VDP PLACE"; return; }
-    if (typ == 0x81 && cat == 0x29 && strncmp(id, "idn_rec", 7) == 0) { *kind = -1; *label = "RECIPE (NO STORE)"; return; }
+    if (typ == 0x81 && cat == 0x29 && strncmp(id, "idn_rec", 7) == 0) { *kind = 10; *label = "RECIPE"; return; }
+    if (typ == 0x81 && cat == 0x01) { *kind = flag == 0x01 ? 0 : 1; *label = flag == 0x01 ? "MEAL" : "SNACK"; return; }   /* 4U for P's */
+    if (typ == 0x81 && cat == 0x0C) { *kind = 1; *label = "SNACK"; return; }                                             /* iD L for P's bakery */
+    if (typ == 0x81 && cat == 0x51) { *kind = 9; *label = "LETTER"; return; }
+    if (typ == 0x81 && cat == 0x52) { *kind = flag == 0x03 ? 11 : -1; *label = flag == 0x03 ? "STAMP CARD" : "HAPPY MAIL (iD L ONLY)"; return; }
     for (size_t i = 0; i < sizeof PS_ROUTE / sizeof PS_ROUTE[0]; i++)
         if (PS_ROUTE[i].typ == typ && PS_ROUTE[i].cat == cat) { *kind = PS_ROUTE[i].kind; *label = PS_ROUTE[i].label; return; }
-    *kind = -1; *label = typ == 0x81 && cat == 0x52 ? "STAMP CARD (NO STORE)" : NULL;
+    *kind = -1; *label = NULL;
 }
 
 /* ---- iD L ---- */
@@ -48,17 +58,21 @@ static const DlcKind IDL_KINDS[] = {
     { 4, 0x6A0000, 0x2000, 10, "ITEMS" },       { 5, 0x740000, 0x8000,  5, "DAILY ITEMS" },
     { 6, 0x780000, 0x2000, 10, "WALLPAPERS" },  { 7, 0x7A0000, 0x8000,  2, "GAMES" },
     { 8, 0x7B0000, 0x8000,  2, "DESTINATIONS" },
+    /* (2027-01-02, Paramix Studio 1.7.6 PS_DL2, measured like the P's) letters, and one happy mail (pet data +0x4A = 3) */
+    { 9, 0x7C0000, 0x0800, 20, "LETTERS" },     { 12, 0x7D0000, 0x10000, 1, "HAPPY MAIL" },
 };
 static const struct { int typ, cat, flag, kind; const char *label; } IDL_ROUTE[] = {
     { 0x81, 0x02, 0x01, 0, "MEAL" }, { 0x81, 0x0C, 0x02, 1, "SNACK" }, { 0x81, 0x0D, 0x02, 1, "SNACK" },
     { 0x81, 0x1F, 0x00, 6, "WALLPAPER" }, { 0x81, 0x29, 0x00, 5, "SEED" }, { 0x81, 0x29, 0x02, 5, "DAILY ITEM" },
     { 0x81, 0x2A, 0x01, 4, "ITEM" }, { 0x81, 0x33, 0x00, 2, "CLOTHING" }, { 0x81, 0x34, 0x00, 3, "ACCESSORY" },
-    { 0x81, 0x35, 0x00, 3, "ACCESSORY" }, { 0x81, 0x51, 0x01, -1, "LETTER (NOT YET)" },
-    { 0x81, 0x52, 0x02, -1, "HAPPY MAIL (NOT YET)" }, { 0x94, 0x47, 0x02, 8, "DESTINATION" }, { 0x94, 0x5B, 0x01, 7, "GAME" },
+    { 0x81, 0x35, 0x00, 3, "ACCESSORY" }, { 0x81, 0x51, 0x01, 9, "LETTER" },
+    { 0x81, 0x52, 0x02, 12, "HAPPY MAIL" }, { 0x94, 0x47, 0x02, 8, "DESTINATION" }, { 0x94, 0x5B, 0x01, 7, "GAME" },
 };
 static void route_idl(int typ, int cat, const char *id, int flag, const uint8_t *rec, size_t len, int *kind, const char **label)
 {
-    (void)id; (void)rec; (void)len;
+    (void)id;
+    if (rec && len > 0x200 && rec[0xFF] == 2) { *kind = -1; *label = "MADE FOR THE P'S"; return; }   /* (Paramix PS_DL2) */
+    if (typ == 0x81 && cat == 0x51) { *kind = 9; *label = "LETTER"; return; }                       /* (any flag) */
     for (size_t i = 0; i < sizeof IDL_ROUTE / sizeof IDL_ROUTE[0]; i++)
         if (IDL_ROUTE[i].typ == typ && IDL_ROUTE[i].cat == cat && IDL_ROUTE[i].flag == flag) { *kind = IDL_ROUTE[i].kind; *label = IDL_ROUTE[i].label; return; }
     *kind = -1; *label = NULL;
@@ -432,10 +446,47 @@ int dlc_used(Emu *e, const DlcKind *k)
     for (int s = 0; s < k->nslots; s++) if (dlc_slot(e, k, s, NULL, 0)) u++;
     return u;
 }
+bool dlc_single(const DlcKind *k) { return k->kind == 11 || k->kind == 12; }   /* P's stamp card, iD L happy mail */
+bool dlc_save_flag(const DlcKind *k, uint32_t *off, uint8_t *on)
+{
+    if (k->kind == 11) { *off = 0x4B; *on = 0x0C; return true; }   /* P's: pet data +0x4B (both save copies) */
+    if (k->kind == 12) { *off = 0x4A; *on = 0x03; return true; }   /* iD L */
+    return false;
+}
+static int erase_range(Emu *e, uint32_t off, uint32_t n)    /* n erased bytes from off (whole sectors kept elsewhere) */
+{
+    uint32_t base, size;
+    tc_flash_sector(e, off, &base, &size);
+    if (base == off && size == n) return tc_flash_erase(e, base);
+    uint8_t *buf = heap_caps_malloc(size, MALLOC_CAP_SPIRAM);
+    if (!buf) return -1;
+    tc_rom_export(e, base, buf, size);
+    uint32_t a = off - base; if (a + n > size) n = size - a;
+    memset(buf + a, 0xFF, n);
+    int r = tc_flash_erase(e, base);
+    if (!r) r = tc_flash_program(e, base, buf, size);
+    free(buf);
+    return r;
+}
 int dlc_install(Emu *e, const DlcKind *k, const uint8_t *p, size_t len, int *slot_out)
 {
     if (k->kind >= 100) return t18_install(k, p, len, slot_out);
     if (len > k->slotsz) return -1;
+    if (dlc_single(k)) {                             /* one record: a new one replaces the old one */
+        uint8_t *cur = heap_caps_malloc(len, MALLOC_CAP_SPIRAM);
+        if (!cur) return -2;
+        tc_rom_export(e, k->base, cur, (uint32_t)len);
+        bool same = !memcmp(cur, p, len);
+        bool ok_layout = !memcmp(cur, "TAMAGO", 6);
+        if (!ok_layout) { ok_layout = true; for (size_t i = 0; i < 16; i++) if (cur[i] != 0xFF) ok_layout = false; }
+        free(cur);
+        if (same) { if (slot_out) *slot_out = 0; return 1; }
+        if (!ok_layout) return -3;
+        if (erase_range(e, k->base, k->slotsz)) return -2;
+        if (tc_flash_program(e, k->base, p, (uint32_t)len)) return -2;
+        if (slot_out) *slot_out = 0;
+        return 0;
+    }
     uint8_t *cur = heap_caps_malloc(len, MALLOC_CAP_SPIRAM);
     if (!cur) return -2;
     int free_slot = -1;
@@ -470,6 +521,7 @@ int dlc_install(Emu *e, const DlcKind *k, const uint8_t *p, size_t len, int *slo
 int dlc_remove(Emu *e, const DlcKind *k, int slot)
 {
     if (k->kind >= 100) return t18_remove(k, slot);
+    if (dlc_single(k)) return erase_range(e, k->base + (uint32_t)slot * k->slotsz, k->slotsz);
     /* erase works on whole sectors: keep the rest of the sector, erase, write it back without this slot */
     uint32_t off = k->base + (uint32_t)slot * k->slotsz, base, size;
     tc_flash_sector(e, off, &base, &size);

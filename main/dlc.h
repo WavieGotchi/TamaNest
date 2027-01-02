@@ -32,3 +32,5 @@ bool dlc_slot(Emu *e, const DlcKind *k, int slot, uint8_t *hdr, size_t n);   /* 
 int  dlc_install(Emu *e, const DlcKind *k, const uint8_t *p, size_t len, int *slot_out);
 int  dlc_remove(Emu *e, const DlcKind *k, int slot);                         /* 0 ok */
 void dlc_read(Emu *e, const DlcKind *k, int slot, uint8_t *buf, size_t n);    /* the first n bytes of a slot */
+bool dlc_single(const DlcKind *k);                   /* one record at a time (a new one replaces it) */
+bool dlc_save_flag(const DlcKind *k, uint32_t *off, uint8_t *on);   /* a byte in the pet data the game sets when it has one */

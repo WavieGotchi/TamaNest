@@ -2794,6 +2794,19 @@ static void tr_add(volatile uint16_t *a, volatile int *n, int64_t t)
     if (d < 0) d = 0;
     a[(*n)++] = d > 65535 ? 65535 : (uint16_t)d;
 }   /* frame sent because: slept / 40 ms quiet / 120 ms max; game still drawing */
+/* (2027-01-02) Is the colour game's screen visible? Its LCD on (display on + sleep out) AND its backlight on. Every colour
+ * firmware (Plus Color to 4U+) drives the backlight with the PWM timer at 0x300790: 0x300796 bit 0 runs it, 0x3007E4 = 0x0C/0x0D
+ * routes it to the light, 0x07 = light off. Every ~20 minutes the games switch the LCD on WITHOUT the light for ~9 s to measure
+ * the battery (P's 0x2509a96: 240a4e6(0) skips the brightness call); TamaNest showed those as the screen turning on by itself
+ * (player reports 2027-01-01). Not the M!X (own hardware), and only once the game has set that pin (old saves: as before). */
+static bool colour_lit(const Emu *e)
+{
+    if (!e || !e->lcd.disp_on || !e->lcd.sleep_out) return false;
+    if (tc_is_mix(e)) return true;
+    const uint8_t pin = e->ioram[0x7E4];
+    if (!pin) return true;
+    return (pin & 0x0C) == 0x0C && (e->ioram[0x796] & 1);
+}
 static void display_task(void *arg)
 {
     int64_t last_picture = 0;
@@ -2819,15 +2832,14 @@ static void display_task(void *arg)
          * coalesces pending requests. Leave the UI/keys and guest timing untouched. */
         if (s_present_on && s_ready_new && !s_show_all && !s_lcd_off_shown &&
             !(s_t18 && wg_disp.active && __atomic_load_n(&wg_disp.pending,__ATOMIC_ACQUIRE)) &&
-            (s_cls ? s_cls_scr_on : s_t18 ? s_t18_scr_on :
-             s_emu && s_emu->lcd.disp_on && s_emu->lcd.sleep_out)) {
+            (s_cls ? s_cls_scr_on : s_t18 ? s_t18_scr_on : colour_lit(s_emu))) {
             const bool colour = !s_cls;            /* (colour games and Meets/On: 40 a second, Rurounik R19; classics 60) */
             const int hz = colour && s_colour_timing_hz ? s_colour_timing_hz : s_display_hz;
             const int64_t period = (1000000LL + hz - 1) / hz;
             int64_t left;
             while (s_present_on && !s_show_all &&
                    !(s_t18 && wg_disp.active && __atomic_load_n(&wg_disp.pending,__ATOMIC_ACQUIRE)) &&
-                   (!colour || (s_t18 ? s_t18_scr_on : s_emu && s_emu->lcd.disp_on && s_emu->lcd.sleep_out)) &&
+                   (!colour || (s_t18 ? s_t18_scr_on : colour_lit(s_emu))) &&
                    (left = last_picture + period - esp_timer_get_time()) > 0) {
                 if (s_t18 && wg_disp.active) vTaskDelay(1);
                 else vTaskDelay(pdMS_TO_TICKS((left + 999) / 1000));
@@ -3409,7 +3421,7 @@ static void game_present(void)
 #endif
     /* The game switched its LCD off (power saving: display off / sleep): show a blank screen, like the toy.
      * It keeps running; when it switches the LCD back on, the whole picture is sent again. */
-    const bool lcd_on = s_cls ? s_cls_scr_on : s_t18 ? s_t18_scr_on : s_emu->lcd.disp_on && s_emu->lcd.sleep_out;
+    const bool lcd_on = s_cls ? s_cls_scr_on : s_t18 ? s_t18_scr_on : colour_lit(s_emu);
     if (!lcd_on) {
         if (s_live_hold) return;                  /* (shell picker: the last picture stays while the player chooses) */
         if (s_t18_wake_primed) {
@@ -7472,7 +7484,7 @@ static char mix_online_offer(void)
     return a && mix_now_can_switch(a=='s')?a:0;
 }
 
-bool irl_emu_out(void); void irl_emu_back(void); bool irl_emu_is_out(void);   /* (below: the emulator block to PSRAM for a radio) */
+bool irl_emu_out(void); void irl_emu_back(void); bool irl_emu_is_out(void); void tn4u_radio_room(bool need); bool tn4u_room_out(void);   /* (below: the emulator block to PSRAM for a radio) */
 static void emu_task(void *arg)
 {
     while (s_emu_hold && s_emu_running) vTaskDelay(1);   /* (game_start: until the screen is ready) */
@@ -7497,7 +7509,7 @@ static void emu_task(void *arg)
     memset(&r02_gate,0,sizeof r02_gate);
     r02_colour_area=0;
     s_r02_frame_valid=false;
-    bool r02_screen=s_emu->lcd.disp_on && s_emu->lcd.sleep_out;
+    bool r02_screen=colour_lit(s_emu);
     const bool mix=tc_is_mix(s_emu);
     uint32_t mix_wait0=s_t18_note_waits,mix_starve0=mix_audio_starved;
     uint64_t mix_ns=0,mix_key_until=0,mix_boost_end=0;
@@ -7565,6 +7577,7 @@ static void emu_task(void *arg)
         }
         if (s_emu->dev.nfc_pn512) {                   /* (4U NFC: Bluetooth link, BUMP; Rurounik R96-R99: online contacts) */
             tn4u_ble_service(s_emu,now);
+            { static int64_t back_t; if (tn4u_room_out() && !tn4u_ble_busy() && now - back_t > 1000000) { back_t = now; tn4u_radio_room(false); } }
             char mode=s_time_warp==1?tn4u_online_offer(s_emu):0;
             if(u4_wait(&contact,mode,now,(s_btn_mask&4)!=0)){
                 last=now;owed=0;
@@ -7772,7 +7785,7 @@ static void emu_task(void *arg)
                 }
                 publish_cycles(mix?mix_ns:gns);
                 r02_colour_step(&r02_gate,s_emu,gns);
-                const bool lit=s_emu->lcd.disp_on && s_emu->lcd.sleep_out;
+                const bool lit=colour_lit(s_emu);   /* (LCD + backlight: the display task follows both) */
                 if (lit != r02_screen) {
                     r02_screen=lit;
                     if (s_present_on && !s_vlcd_direct) xSemaphoreGive(s_present_req);
@@ -9822,6 +9835,21 @@ void irl_emu_back(void)
         }
     }
 }
+/* (2027-01-02) 4U/4U+ Bluetooth (app link, Touch Spot cards): its start check wants 32 KB of internal RAM with a 14 KB block;
+ * a 4U game leaves ~20 KB since 1.23.0, so every start was refused ("No TN4U BLE service found" in the app). Called from the
+ * emulator task (tn4u_ble_service): the emulator block goes to PSRAM while Bluetooth needs the room, as for the links. */
+static bool s_tn4u_out;
+bool tn4u_room_out(void) { return s_tn4u_out; }
+void tn4u_radio_room(bool need)
+{
+    if (need) {
+        if (heap_caps_get_free_size(MALLOC_CAP_INTERNAL) < 44 * 1024 || heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) < 20 * 1024)
+            s_tn4u_out = irl_emu_out() || s_tn4u_out;
+    } else if (s_tn4u_out) {
+        irl_emu_back();
+        if (!irl_emu_is_out()) s_tn4u_out = false;
+    }
+}
 static void game_stop(void)
 {
     s_present_on = false;
@@ -9883,7 +9911,7 @@ static void game_stop(void)
         if (in) { heap_caps_free(s_emu_buf); s_emu_buf = in; }
         ESP_LOGI(TAG, "Emulator memory was in PSRAM after the game: %s", in ? "back in internal RAM" : "stays in PSRAM for now");
     }
-    s_irl_ext = false;
+    s_irl_ext = false; s_tn4u_out = false;
 #if !CONFIG_TAMANEST_BOARD_LCD154
     s_strip2_off = false;                         /* (the next game may take its second strip again) */
 #endif
@@ -12532,7 +12560,7 @@ static int run_list(const char *title, const char *const *items, int n, int sel)
 #define SHELL_PICK_IDLE_S 300
 static bool game_scr_on(void)
 {
-    return s_emu ? (s_emu->lcd.disp_on && s_emu->lcd.sleep_out) : s_cls ? s_cls_scr_on : (s_t18 && s_t18_scr_on);
+    return s_emu ? colour_lit(s_emu) : s_cls ? s_cls_scr_on : (s_t18 && s_t18_scr_on);
 }
 static bool live_ok(void) { return s_size_q <= 12 && game_scr_on(); }   /* a live picker can show the game + its box */
 static bool shell_preview_ready(void)
@@ -14948,8 +14976,38 @@ static void job_state(void *a)
     free(buf);
 }
 typedef struct { const DlcKind *k; const uint8_t *p; size_t len; int r, slot; } DlcJob;
-static void job_install(void *a) { DlcJob *j = a; j->r = dlc_install(s_emu, j->k, j->p, j->len, &j->slot); }
-static void job_remove(void *a) { DlcJob *j = a; j->r = dlc_remove(s_emu, j->k, j->slot); }
+/* (2027-01-02) a byte in the pet data (P's stamp card +0x4B, iD L happy mail +0x4A, Paramix Studio 1.7.6): the game runs its
+ * own save first (flash 0xE000 = its RAM copy), the RAM copy is found by matching it, the byte is set there and the game
+ * saves again - so both its RAM and its flash copies (the P's keeps two) have it. */
+static bool pet_save_byte(Emu *e, uint32_t off, uint8_t v)
+{
+    uint32_t f = find_save_routine(e);
+    if (!f || !guest_call(e, f, 40000000ULL)) return false;
+    uint8_t want[64]; tc_rom_export(e, 0xE000, want, sizeof want);
+    uint8_t *hit = NULL; int n = 0;
+    struct { uint8_t *m; size_t sz; } areas[] = { { e->a0ram, sizeof e->a0ram }, { e->dstram, sizeof e->dstram } };
+    for (int a = 0; a < 2; a++)
+        for (size_t i = 0; i + sizeof want <= areas[a].sz; i += 2)
+            if (!memcmp(areas[a].m + i, want, sizeof want)) { hit = areas[a].m + i; n++; }
+    if (n != 1 || off >= sizeof want + 0x100) { ESP_LOGW(TAG, "DLC: pet data not found (%d matches)", n); return false; }
+    hit[off] = v;
+    bool ok = guest_call(e, f, 40000000ULL);
+    uint8_t chk = 0; tc_rom_export(e, 0xE000 + off, &chk, 1);
+    ESP_LOGI(TAG, "DLC: pet data byte +0x%02lx = 0x%02x (%s)", (unsigned long)off, v, ok && chk == v ? "saved" : "NOT saved");
+    return ok && chk == v;
+}
+static void job_install(void *a)
+{
+    DlcJob *j = a; j->r = dlc_install(s_emu, j->k, j->p, j->len, &j->slot);
+    uint32_t off; uint8_t on;
+    if (j->r == 0 && dlc_save_flag(j->k, &off, &on)) pet_save_byte(s_emu, off, on);
+}
+static void job_remove(void *a)
+{
+    DlcJob *j = a; j->r = dlc_remove(s_emu, j->k, j->slot);
+    uint32_t off; uint8_t on;
+    if (j->r == 0 && dlc_save_flag(j->k, &off, &on)) pet_save_byte(s_emu, off, 0);
+}
 
 static bool name_ascii(const char *s) { for (; *s; s++) if ((unsigned char)*s < 32 || (unsigned char)*s > 126) return false; return true; }
 static void dlc_message(const char *l1, const char *l2)
@@ -15011,7 +15069,7 @@ static void dlc_idx_load(void)
     FILE *f = fopen(DLC_IDX_PATH, "rb");
     if (!f) return;
     char mg[8]; uint32_t n = 0, sz = 0;
-    if (fread(mg, 1, 8, f) == 8 && !memcmp(mg, "TNDLCIX1", 8) && fread(&sz, 4, 1, f) == 1 && sz == sizeof(DlcIdx)
+    if (fread(mg, 1, 8, f) == 8 && !memcmp(mg, "TNDLCIX2", 8) && fread(&sz, 4, 1, f) == 1 && sz == sizeof(DlcIdx)
         && fread(&n, 4, 1, f) == 1 && n <= DLC_IDX_MAX && fread(s_didx, sizeof(DlcIdx), n, f) == n) s_didx_n = (int)n;
     fclose(f);
 }
@@ -15022,7 +15080,7 @@ static void dlc_idx_save(void)
     FILE *f = fopen(DLC_IDX_PATH ".tmp", "wb");
     if (!f) return;
     uint32_t sz = sizeof(DlcIdx), n = (uint32_t)s_didx_n;
-    bool ok = fwrite("TNDLCIX1", 1, 8, f) == 8 && fwrite(&sz, 4, 1, f) == 1 && fwrite(&n, 4, 1, f) == 1
+    bool ok = fwrite("TNDLCIX2", 1, 8, f) == 8 && fwrite(&sz, 4, 1, f) == 1 && fwrite(&n, 4, 1, f) == 1
               && fwrite(s_didx, sizeof(DlcIdx), n, f) == n;
     ok = fclose(f) == 0 && ok;
     if (ok) { remove(DLC_IDX_PATH); ok = rename(DLC_IDX_PATH ".tmp", DLC_IDX_PATH) == 0; }
@@ -15183,7 +15241,7 @@ static void dlc_states(const DlcDevice *d)            /* ADDED / FULL from what 
         for (int h = 0; h < s_dst->nh; h++) if (s_dst->hash[h] == e->hash) e->state = DS_ADDED;
         if (e->state == DS_NEW)
             for (int k = 0; k < dlc_kind_count(d); k++)
-                if (dlc_kind_at(d, k)->kind == e->kind && e->kind != 103 && s_dst->used[k] >= dlc_kind_at(d, k)->nslots)
+                if (dlc_kind_at(d, k)->kind == e->kind && e->kind != 103 && !dlc_single(dlc_kind_at(d, k)) && s_dst->used[k] >= dlc_kind_at(d, k)->nslots)
                     e->state = DS_FULL;                   /* (Meets / On room: a new one replaces the old one) */
     }
 }
@@ -15451,7 +15509,7 @@ static bool dlc_browse(const DlcDevice *d, const char *dir, const char *title)  
     const bool with_pics = pics.lp && pics.tried && pics.buf;
     while (1) {
         int nnew = 0, nfiles = 0;
-        for (int i = 0; i < n; i++) if (!ents[i].dir) { nfiles++; if (ents[i].state == DS_NEW && !ents[i].odd && ents[i].kind != 103) nnew++; }
+        for (int i = 0; i < n; i++) if (!ents[i].dir) { nfiles++; if (ents[i].state == DS_NEW && !ents[i].odd && ents[i].kind != 103 && ents[i].kind != 11 && ents[i].kind != 12) nnew++; }
         int m = 0, first = 0;
         if (nfiles) { char v[8]; snprintf(v, sizeof v, "%d", nnew); list_item(rows[m], 112, IC_PLUS " ADD ALL NEW", v); items[m] = rows[m]; m++; first = 1; }
         static const char *const ST[] = { "NEW", "ADDED", "FULL", "-", "BAD" };
@@ -15478,7 +15536,7 @@ static bool dlc_browse(const DlcDevice *d, const char *dir, const char *title)  
         if (r < 0) break;
         if (first && r == 0) {                        /* ADD ALL NEW in this folder */
             int ok = 0, full = 0;
-            for (int i = 0; i < n; i++) if (!ents[i].dir && ents[i].state == DS_NEW && !ents[i].odd && ents[i].kind != 103) {   /* (rooms, odd files: one at a time) */
+            for (int i = 0; i < n; i++) if (!ents[i].dir && ents[i].state == DS_NEW && !ents[i].odd && ents[i].kind != 103 && ents[i].kind != 11 && ents[i].kind != 12) {   /* (rooms, stamp cards, happy mail, odd files: one at a time) */
                 int x = dlc_install_ent(d, dir, &ents[i]);
                 if (x == 0) ok++; else if (x == -1) full++;
             }

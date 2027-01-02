@@ -235,7 +235,9 @@ static void release(void){
  bt_trace_dump();
  ESP_LOGI(TAG,"R04 session %u released: internal %u -> %u (largest %u -> %u), PSRAM %u -> %u (largest %u -> %u)",session_count,(unsigned)base_i,(unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),(unsigned)base_li,(unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),(unsigned)base_p,(unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),(unsigned)base_lp,(unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
 }
+void tn4u_radio_room(bool need);   /* TamaNest 2027-01-02 (main.c): emulator memory to PSRAM while Bluetooth needs internal RAM, back after */
 static bool start(void){
+ tn4u_radio_room(true);
  bt_trace_start();
  link_mode=mode;
  if(r44_normal_4u()&&link_mode==1)r44_reset_app_protocol();
@@ -355,7 +357,7 @@ void tn4u_ble_service(Emu*e,long long now){
  unsigned a=tc_tn4u_activity();if(a!=activity){activity=a;last_rf=now;}
  int st=atomic_load(&state);
  if(st==4||st==5){
-  tc_tn4u_clear();release();atomic_store(&state,0);retry=now+2000000;
+  tc_tn4u_clear();release();atomic_store(&state,0);retry=now+2000000;tn4u_radio_room(false);
   if(r44_normal_4u()&&link_mode==1){
    r44_reset_app_protocol();
    /* A clean failed start is safe to retry, but do not hammer the heap. */
@@ -436,6 +438,7 @@ void tn4u_ble_service(Emu*e,long long now){
   if(!abort&&!running&&!field_off&&ready&&now>=retry){
    link_start=last_payload=last_rf=now;if(known_r07)native_attempted=true;
    if(!start()){
+    tn4u_radio_room(false);
     retry=now+2000000;
     if(r44_normal_4u()&&link_mode==1){retry=now+5000000;r44_schedule_rearm(poll);}
    }
