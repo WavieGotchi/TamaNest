@@ -12020,10 +12020,19 @@ static void game_clock_toggle(void)
     game_flag_save("gc", s_game_clock);
 }
 
+/* (2027-01-02) the settings storage (NVS, 630 slots) can fill up; a save that does not fit is logged (once) and the
+ * player is told in the home menu (s_nvs_full) instead of it failing silently */
+static bool s_nvs_full, s_nvs_full_told;
+static void nvs_full_check(esp_err_t e, const char *what)
+{
+    if (e != ESP_ERR_NVS_NOT_ENOUGH_SPACE) return;
+    if (!s_nvs_full) ESP_LOGE(TAG, "Settings storage is FULL: %s could not be saved", what);
+    s_nvs_full = true;
+}
 static void save_flag(const char *key, int v)
 {
     nvs_handle_t nvs;
-    if (nvs_open("settings", NVS_READWRITE, &nvs) == ESP_OK) { nvs_set_i32(nvs, key, v); nvs_commit(nvs); nvs_close(nvs); }
+    if (nvs_open("settings", NVS_READWRITE, &nvs) == ESP_OK) { nvs_full_check(nvs_set_i32(nvs, key, v), key); nvs_commit(nvs); nvs_close(nvs); }
 }
 /* SHELL options per game (2026-12-27, owner): clock, battery, text colour, status bars, food icons, mistakes, name & age
  * are kept for each game (NVS settings "g<code><fnv of the file name>"); a game without its own choice uses the value
@@ -12187,19 +12196,91 @@ static void skin_shell_free(void)
     heap_caps_free(s_shell_img); s_shell_img = NULL; s_shell_pic = false;
     heap_caps_free(s_shell_raw); heap_caps_free(s_shell_raw_a); s_shell_raw = NULL; s_shell_raw_a = NULL;
 }
-static void shell_file_key(char *k, size_t n, const char *filename)
+/* (2027-01-02) a game's picture choices - CUSTOM SHELLS / CUSTOM ICONS / CUSTOM BACKGROUND - are kept as the FNV of
+ * "FOLDER/file" (NVS int "sq" / "iq" / "bq" + the FNV of the ROM file name: 1 slot; the path as text took 3, and the
+ * board's 630 settings slots filled up). The file is found again by that number. Missing = none. */
+static const char *const PICK_KEY[3] = { "sq", "iq", "bq" };
+static const char *const PICK_ROOT[3] = { SHELLS_ROOT, ICONS_ROOT, BACKS_ROOT };
+static void pick_key(char *k, size_t n, int kind, const char *filename)
 {
-    snprintf(k, n, "sp%08lx", (unsigned long)rs_fnv((const uint8_t *)filename, strlen(filename)));
+    snprintf(k, n, "%s%08lx", PICK_KEY[kind], (unsigned long)rs_fnv((const uint8_t *)filename, strlen(filename)));
 }
-static void shell_file_save(void)
+static uint32_t pick_hash(const char *rel) { const uint32_t h = rs_fnv((const uint8_t *)rel, strlen(rel)); return h ? h : 1; }
+static bool pick_find(int kind, uint32_t h, char *out, size_t n)   /* the picture whose "FOLDER/file" has that number */
 {
-    if (!s_game_file[0]) return;
-    char k[16]; shell_file_key(k, sizeof k, s_game_file);
+    DIR *d = opendir(PICK_ROOT[kind]);
+    if (!d) return false;
+    struct dirent *e;
+    bool found = false;
+    while (!found && (e = readdir(d))) {
+        if (e->d_name[0] == '.') continue;
+        char dp[160]; snprintf(dp, sizeof dp, "%s/%s", PICK_ROOT[kind], e->d_name);
+        DIR *d2 = opendir(dp);
+        struct dirent *f;
+        while (d2 && !found && (f = readdir(d2))) {
+            if (f->d_name[0] == '.') continue;
+            char rel[112];
+            if (snprintf(rel, sizeof rel, "%s/%s", e->d_name, f->d_name) >= (int)sizeof rel) continue;
+            if (pick_hash(rel) == h) { snprintf(out, n, "%s", rel); found = true; }
+        }
+        if (d2) closedir(d2);
+    }
+    closedir(d);
+    return found;
+}
+static bool pick_get(int kind, const char *filename, char *out, size_t n)
+{
+    out[0] = 0;
+    if (!filename || !filename[0]) return false;
+    char k[16]; pick_key(k, sizeof k, kind, filename);
+    nvs_handle_t nvs; int32_t v = 0;
+    if (nvs_open("settings", NVS_READONLY, &nvs) != ESP_OK) return false;
+    const bool have = nvs_get_i32(nvs, k, &v) == ESP_OK && v;
+    nvs_close(nvs);
+    return have && pick_find(kind, (uint32_t)v, out, n);
+}
+static void nvs_full_check(esp_err_t e, const char *what);
+static void pick_set(int kind, const char *filename, const char *rel)
+{
+    if (!filename || !filename[0]) return;
+    char k[16]; pick_key(k, sizeof k, kind, filename);
     nvs_handle_t nvs;
     if (nvs_open("settings", NVS_READWRITE, &nvs) != ESP_OK) return;
-    if (s_shell_file[0]) nvs_set_str(nvs, k, s_shell_file); else nvs_erase_key(nvs, k);
+    if (rel[0]) nvs_full_check(nvs_set_i32(nvs, k, (int32_t)pick_hash(rel)), "a picture choice"); else nvs_erase_key(nvs, k);
     nvs_commit(nvs); nvs_close(nvs);
 }
+/* settings written as text before 2027-01-02 ("sp" shells, and "ci" / "cb" from that day's test builds): turned into
+ * numbers at every start (cheap when there are none; a settings backup restored later may bring some back) */
+static void pick_convert_text(void)
+{
+    static EXT_RAM_BSS_ATTR struct { char key[16]; uint32_t h; } cv[160];
+    int n = 0;
+    nvs_iterator_t it = NULL;
+    nvs_handle_t nvs;
+    if (nvs_open("settings", NVS_READWRITE, &nvs) != ESP_OK) return;
+    for (esp_err_t r = nvs_entry_find(NVS_DEFAULT_PART_NAME, "settings", NVS_TYPE_STR, &it); r == ESP_OK && n < 160; r = nvs_entry_next(&it)) {
+        nvs_entry_info_t info; nvs_entry_info(it, &info);
+        const int kind = !strncmp(info.key, "sp", 2) ? 0 : !strncmp(info.key, "ci", 2) ? 1 : !strncmp(info.key, "cb", 2) ? 2 : -1;
+        if (kind < 0 || strlen(info.key) != 10) continue;
+        char v[112]; size_t l = sizeof v;
+        if (nvs_get_str(nvs, info.key, v, &l) != ESP_OK) continue;
+        char rel[112];
+        if (kind == 0 && v[0] && !strchr(v, '/')) snprintf(rel, sizeof rel, "%s/%s", SHELL_FOLDERS[0], v);   /* (before 2026-12-24) */
+        else snprintf(rel, sizeof rel, "%s", v);
+        snprintf(cv[n].key, sizeof cv[n].key, "%s%s", PICK_KEY[kind], info.key + 2);
+        cv[n].h = rel[0] ? pick_hash(rel) : 0;
+        nvs_erase_key(nvs, info.key);             /* (collected first; erasing while iterating is not allowed) */
+        n++;
+    }
+    nvs_release_iterator(it);
+    if (!n) { nvs_close(nvs); return; }
+    nvs_commit(nvs);                               /* (room first: the storage may be full) */
+    int ok = 0;
+    for (int i = 0; i < n; i++) if (cv[i].h && nvs_set_i32(nvs, cv[i].key, (int32_t)cv[i].h) == ESP_OK) ok++;
+    nvs_commit(nvs); nvs_close(nvs);
+    ESP_LOGI(TAG, "Settings: %d picture choice(s) stored as numbers instead of text (%d kept)", n, ok);
+}
+static void shell_file_save(void) { pick_set(0, s_game_file, s_shell_file); }
 /* mode 0 / 1: a game starting (reads its CUSTOM SHELLS choice; 0 was "classic: own skin only" before 2026-12-24, classics
  * have custom shells now), 2: keep s_shell_file as it is (the picker). During the loading screen: read the shell picture. */
 static void skin_shell_prepare(const char *filename, int mode)
@@ -12208,13 +12289,7 @@ static void skin_shell_prepare(const char *filename, int mode)
     s_prep_custom = false;
     char dir[96], fn[200], err[64];
     if (mode != 2) {
-        s_shell_file[0] = 0;
-        char k[16]; shell_file_key(k, sizeof k, filename);
-        nvs_handle_t nvs; size_t len = sizeof s_shell_file;
-        if (nvs_open("settings", NVS_READONLY, &nvs) == ESP_OK) {
-            if (nvs_get_str(nvs, k, s_shell_file, &len) != ESP_OK) s_shell_file[0] = 0;
-            nvs_close(nvs);
-        }
+        pick_get(0, filename, s_shell_file, sizeof s_shell_file);
 #if TL_AUTOTEST == 10
         if (s_tour && s_tour_shell[0]) snprintf(s_shell_file, sizeof s_shell_file, "%s", s_tour_shell);
 #endif
@@ -12248,11 +12323,10 @@ static void skin_shell_prepare(const char *filename, int mode)
  * counted in the "from memory or into the ROM store" choice (s_rs_need). 0 = no shell picture for this game. */
 static uint32_t shell_picture_need(const char *filename)
 {
-    char k[16], f[112], fn[200], dir[96]; shell_file_key(k, sizeof k, filename);
-    nvs_handle_t nvs; size_t len = sizeof f; bool have = false;
-    if (nvs_open("settings", NVS_READONLY, &nvs) == ESP_OK) { have = nvs_get_str(nvs, k, f, &len) == ESP_OK && f[0]; nvs_close(nvs); }
+    char f[112], fn[200], dir[96];
     struct stat st;
-    if (have) { snprintf(fn, sizeof fn, SHELLS_ROOT "/%s%s", strchr(f, '/') ? "" : "COLOUR TMGC/", f); have = stat(fn, &st) == 0; }
+    bool have = pick_get(0, filename, f, sizeof f);
+    if (have) { snprintf(fn, sizeof fn, SHELLS_ROOT "/%s", f); have = stat(fn, &st) == 0; }
     (void)dir;
     return have ? (uint32_t)SCR_W * SCR_H * 3u + 32u * 1024u : 0;
 }
@@ -12372,32 +12446,12 @@ static uint16_t skin_behind_lcd(uint16_t c)
     r += (196 - r) * 29 / 100; g += (204 - g) * 29 / 100; b += (182 - b) * 29 / 100;
     return RGB565(r, g, b);
 }
-static void skin_choice_key(char *k, size_t n, const char *pre, const char *filename)
-{
-    snprintf(k, n, "%s%08lx", pre, (unsigned long)rs_fnv((const uint8_t *)filename, strlen(filename)));
-}
 static void skin_choice_load(const char *filename)   /* a classic starts: its CUSTOM ICONS / CUSTOM BACKGROUND */
 {
-    s_icon_file[0] = s_back_file[0] = 0;
-    nvs_handle_t nvs;
-    if (!filename || nvs_open("settings", NVS_READONLY, &nvs) != ESP_OK) return;
-    char k[16]; size_t l;
-    skin_choice_key(k, sizeof k, "ci", filename); l = sizeof s_icon_file;
-    if (nvs_get_str(nvs, k, s_icon_file, &l) != ESP_OK) s_icon_file[0] = 0;
-    skin_choice_key(k, sizeof k, "cb", filename); l = sizeof s_back_file;
-    if (nvs_get_str(nvs, k, s_back_file, &l) != ESP_OK) s_back_file[0] = 0;
-    nvs_close(nvs);
+    pick_get(1, filename, s_icon_file, sizeof s_icon_file);
+    pick_get(2, filename, s_back_file, sizeof s_back_file);
 }
-static void skin_choice_save(int kind)              /* 1 icons, 2 background: the running game's choice */
-{
-    if (!s_game_file[0]) return;
-    const char *v = kind == 1 ? s_icon_file : s_back_file;
-    char k[16]; skin_choice_key(k, sizeof k, kind == 1 ? "ci" : "cb", s_game_file);
-    nvs_handle_t nvs;
-    if (nvs_open("settings", NVS_READWRITE, &nvs) != ESP_OK) return;
-    if (v[0]) nvs_set_str(nvs, k, v); else nvs_erase_key(nvs, k);
-    nvs_commit(nvs); nvs_close(nvs);
-}
+static void skin_choice_save(int kind) { pick_set(kind, s_game_file, kind == 1 ? s_icon_file : s_back_file); }   /* 1 icons, 2 background */
 static bool skin_choice_path(const char *root, const char *rel, char *out, size_t n)
 {
     struct stat st;
@@ -13780,9 +13834,9 @@ static void skin_shells_migrate(void)
     if (!h0) { save_flag("skmigh", 0); return; }
     const int64_t t0 = esp_timer_get_time();
     char saved_name[sizeof s_loading_name]; snprintf(saved_name, sizeof saved_name, "%s", s_loading_name);
-    static const struct { const char *part, *root, *suffix, *key; uint8_t bit; } PARTS[4] = {
-        { "shell", SHELLS_ROOT, "", "sp", 1 }, { "icons", ICONS_ROOT, " ICONS", "ci", 4 },
-        { "buttons", ICONS_ROOT, " BUTTONS", "ci", 4 }, { "screen", BACKS_ROOT, " BACKGROUND", "cb", 2 } };
+    static const struct { const char *part, *root, *suffix; int kind; uint8_t bit; } PARTS[4] = {
+        { "shell", SHELLS_ROOT, "", 0, 1 }, { "icons", ICONS_ROOT, " ICONS", 1, 4 },
+        { "buttons", ICONS_ROOT, " BUTTONS", 1, 4 }, { "screen", BACKS_ROOT, " BACKGROUND", 2, 2 } };
     static EXT_RAM_BSS_ATTR struct { uint32_t dir; char path[96]; char rel[4][112]; } moved[24];   /* (static: kept off the menu task's stack) */
     int nm = 0, nmoved = 0, ngames = 0;
     const int nc = s_cls_cache_n > 0 ? s_cls_cache_n : 0;
@@ -13841,9 +13895,9 @@ static void skin_shells_migrate(void)
             if (!moved[m].rel[p][0] || (off & PARTS[p].bit)) continue;
             if (p == 1 && classic && s_cls_cache[i - s_rom_count].ci->kind == CLS_YAS) continue;   /* (Yasashii: its buttons) */
             if (p == 2 && classic && s_cls_cache[i - s_rom_count].ci->kind != CLS_YAS) continue;
-            char kk[16]; skin_choice_key(kk, sizeof kk, PARTS[p].key, file);
-            char cur[8]; size_t cl = sizeof cur;
-            if (nvs_get_str(nvs, kk, cur, &cl) == ESP_ERR_NVS_NOT_FOUND) { nvs_set_str(nvs, kk, moved[m].rel[p]); set = true; }
+            char kk[16]; pick_key(kk, sizeof kk, PARTS[p].kind, file);
+            int32_t cur;
+            if (nvs_get_i32(nvs, kk, &cur) == ESP_ERR_NVS_NOT_FOUND) { nvs_full_check(nvs_set_i32(nvs, kk, (int32_t)pick_hash(moved[m].rel[p])), "a picture choice"); set = true; }
         }
         if (set) { nvs_commit(nvs); ngames++; }
         nvs_close(nvs);
@@ -18071,6 +18125,11 @@ static void wifi_creds_load(void)
         snprintf(k, sizeof k, "ssid%d", i + 1); n = sizeof s_wifi_alt[i]; if (nvs_get_str(nvs, k, s_wifi_alt[i], &n) != ESP_OK) s_wifi_alt[i][0] = 0;
         snprintf(k, sizeof k, "pass%d", i + 1); n = sizeof s_wifi_altp[i]; if (nvs_get_str(nvs, k, s_wifi_altp[i], &n) != ESP_OK) s_wifi_altp[i][0] = 0;
     }
+    for (int i = 0; i < WIFI_SAVED - 1; i++) {       /* (2027-01-02: a half-written save could leave the same network twice) */
+        bool dup = s_wifi_alt[i][0] && !strcmp(s_wifi_alt[i], s_wifi_ssid);
+        for (int j = 0; j < i; j++) if (s_wifi_alt[i][0] && !strcmp(s_wifi_alt[i], s_wifi_alt[j])) dup = true;
+        if (dup) { s_wifi_alt[i][0] = 0; memset(s_wifi_altp[i], 0, sizeof s_wifi_altp[i]); }
+    }
 #if TL_DEVLOG   /* developer builds only: another update site (local testing). Release builds always use the official
                * site, so an SD card file can never point updates at a different website (security, 2026-11-23). */
     char u[sizeof s_upd_url]; n = sizeof u;
@@ -18142,7 +18201,7 @@ static void wifi_alt_store(nvs_handle_t nvs)
 {
     for (int i = 0; i < WIFI_SAVED - 1; i++) {
         char k[8], kp[8]; snprintf(k, sizeof k, "ssid%d", i + 1); snprintf(kp, sizeof kp, "pass%d", i + 1);
-        if (s_wifi_alt[i][0]) { nvs_set_str(nvs, k, s_wifi_alt[i]); nvs_set_str(nvs, kp, s_wifi_altp[i]); }
+        if (s_wifi_alt[i][0]) { nvs_full_check(nvs_set_str(nvs, k, s_wifi_alt[i]), "a saved Wi-Fi network"); nvs_full_check(nvs_set_str(nvs, kp, s_wifi_altp[i]), "a saved Wi-Fi password"); }
         else { nvs_erase_key(nvs, k); nvs_erase_key(nvs, kp); }
     }
 }
@@ -18162,10 +18221,10 @@ static void wifi_list_front(const char *old_ssid, const char *old_pass)
         else { s_wifi_alt[i][0] = 0; s_wifi_altp[i][0] = 0; }
     }
 }
-static void wifi_creds_save(void)
+static bool wifi_creds_save(void)
 {
     nvs_handle_t nvs;
-    if (nvs_open("wifi", NVS_READWRITE, &nvs) != ESP_OK) return;
+    if (nvs_open("wifi", NVS_READWRITE, &nvs) != ESP_OK) return false;
     {   /* the network saved before goes down the list (up to WIFI_SAVED kept) */
         char os[33] = "", op[65] = ""; size_t n = sizeof os;
         if (nvs_get_str(nvs, "ssid", os, &n) != ESP_OK) os[0] = 0;
@@ -18173,11 +18232,13 @@ static void wifi_creds_save(void)
         wifi_list_front(os, op);
         wifi_alt_store(nvs);
     }
-    nvs_set_str(nvs, "ssid", s_wifi_ssid);
-    nvs_set_str(nvs, "pass", s_wifi_pass);
+    esp_err_t e1 = nvs_set_str(nvs, "ssid", s_wifi_ssid);
+    esp_err_t e2 = nvs_set_str(nvs, "pass", s_wifi_pass);
     if (strcmp(s_upd_url, UPDATE_URL_DEFAULT)) nvs_set_str(nvs, "url", s_upd_url); else nvs_erase_key(nvs, "url");
+    nvs_full_check(e1 != ESP_OK ? e1 : e2, "the Wi-Fi network");
     nvs_commit(nvs);
     nvs_close(nvs);
+    return e1 == ESP_OK && e2 == ESP_OK;
 }
 static void wifi_txt_import(void)                  /* SD:/wifi.txt overrides what is remembered */
 {
@@ -18186,6 +18247,8 @@ static void wifi_txt_import(void)                  /* SD:/wifi.txt overrides wha
     char line[160], keep[1024];
     size_t kept = 0;
     bool any = false, had_pass = false;
+    char tssid[33] = "", tpass[65] = "";
+    bool had_url = false;
     keep[0] = 0;
     while (fgets(line, sizeof line, f)) {
         char orig[160];
@@ -18200,14 +18263,14 @@ static void wifi_txt_import(void)                  /* SD:/wifi.txt overrides wha
             for (char *e = k + strlen(k); e > k && e[-1] == ' '; ) *--e = 0;   /* "ssid = x" works too */
             while (*v == ' ') v++;
             for (int i = 0; k[i]; i++) k[i] = (char)tolower((unsigned char)k[i]);
-            if (!strcmp(k, "ssid")) { snprintf(s_wifi_ssid, sizeof s_wifi_ssid, "%s", v); any = true; }
+            if (!strcmp(k, "ssid")) { snprintf(tssid, sizeof tssid, "%s", v); any = true; }
             else if (!strcmp(k, "password") || !strcmp(k, "pass")) {
-                snprintf(s_wifi_pass, sizeof s_wifi_pass, "%s", v); any = true; had_pass = drop = true;
+                snprintf(tpass, sizeof tpass, "%s", v); any = true; had_pass = drop = true;
             }
 #if TL_DEVLOG
             else if (!strcmp(k, "update_url") || !strcmp(k, "url")) {
                 size_t l = strlen(v); while (l && v[l - 1] == '/') v[--l] = 0;
-                snprintf(s_upd_url, sizeof s_upd_url, "%s", v); any = true;
+                snprintf(s_upd_url, sizeof s_upd_url, "%s", v); any = true; had_url = true;
             }
 #endif
         }
@@ -18218,8 +18281,18 @@ static void wifi_txt_import(void)                  /* SD:/wifi.txt overrides wha
     }
     fclose(f);
     if (!any) return;
-    wifi_creds_save();
-    ESP_LOGI(TAG, "wifi.txt read (network%s)", had_pass ? " and password" : "");
+    /* (2027-01-02) a name without a password (the password line is removed after the first read) no longer becomes the
+     * first network again at every read - that also gave it the first network's password. Only a new name, or a
+     * password, changes what is saved. */
+    bool known = !strcmp(tssid, s_wifi_ssid);
+    for (int i = 0; i < WIFI_SAVED - 1; i++) if (tssid[0] && !strcmp(tssid, s_wifi_alt[i])) known = true;
+    if (had_pass || (tssid[0] && !known) || had_url) {
+        if (tssid[0]) snprintf(s_wifi_ssid, sizeof s_wifi_ssid, "%s", tssid);
+        snprintf(s_wifi_pass, sizeof s_wifi_pass, "%s", had_pass ? tpass : "");
+        wifi_creds_save();
+        ESP_LOGI(TAG, "wifi.txt read (network%s)", had_pass ? " and password" : "");
+    }
+    memset(tpass, 0, sizeof tpass);
     if (had_pass) {   /* security (owner 2026-11-23): the password must not stay readable on the SD card */
         FILE *o = fopen("/sdcard/wifi.tmp", "w");
         bool ok = o != NULL;
@@ -18623,7 +18696,7 @@ static esp_err_t wifi_test_keep(const char *ssid, const char *pass, const char *
     if (e != ESP_OK) return e;
     snprintf(s_wifi_ssid, sizeof s_wifi_ssid, "%s", ssid);
     snprintf(s_wifi_pass, sizeof s_wifi_pass, "%s", pass);
-    wifi_creds_save();
+    if (!wifi_creds_save()) { wifi_creds_load(); if (why) *why = "SETTINGS STORAGE FULL"; return ESP_ERR_NO_MEM; }
     return ESP_OK;
 }
 static void wifi_kept_screen(void)
@@ -18833,6 +18906,7 @@ static void wifi_setup(void)
         char prompt[48];
         snprintf(prompt, sizeof prompt, "PASSWORD FOR %.18s", ssid);
         if (!strcmp(ssid, s_wifi_ssid)) snprintf(pass, sizeof pass, "%s", s_wifi_pass);   /* known: start from it */
+        for (int i = 0; i < WIFI_SAVED - 1; i++) if (s_wifi_alt[i][0] && !strcmp(ssid, s_wifi_alt[i])) snprintf(pass, sizeof pass, "%s", s_wifi_altp[i]);   /* (2027-01-02: the other saved ones too) */
         s_kb_secret = true;
         bool typed = text_entry(IC_WIFI " PASSWORD", prompt, pass, sizeof pass);
         s_kb_secret = false;
@@ -20014,9 +20088,9 @@ static bool settings_restore_ask(bool boot)
         static const char *const MON[12] = { "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC" };
         if (t.tm_year + 1900 >= 2025) snprintf(when, sizeof when, " FROM %s %d %d", MON[t.tm_mon], t.tm_mday, t.tm_year + 1900);
     }
-    char msg[200];
+    char msg[260];
     snprintf(msg, sizeof msg, boot ? "THE SD CARD HAS A BACKUP OF TAMANEST'S SETTINGS%s. PUT THEM BACK? (SAVED WI-FI IS NOT IN IT.)"
-                                   : "PUT BACK THE SETTINGS SAVED ON THE SD CARD%s? THE SETTINGS YOU HAVE NOW ARE REPLACED. (SAVED WI-FI IS NOT IN IT.)", when);
+                                   : "TAMANEST'S OWN SETTINGS (MENUS, PICTURE, EACH GAME'S OPTIONS) ARE COPIED TO THE SD CARD. PUT BACK THE COPY%s? GAMES AND SAVES ARE NOT TOUCHED.", when);
     tool_msg(IC_FOLDER " SETTINGS BACKUP", msg, NULL);
     const char *const ask[] = { IC_PLAY " RESTORE", IC_CANCEL " NOT NOW" };
     if (run_list(IC_FOLDER " RESTORE?", ask, 2, 0) != 0) return false;
@@ -20074,19 +20148,20 @@ static void saves_menu(void)
     int sel = 0;
     while (1) {
         char bk[24], v[12];
-        if (s_backup_keep <= 0) snprintf(v, sizeof v, "ALL"); else if (s_backup_keep == 1) snprintf(v, sizeof v, "LAST ONLY"); else snprintf(v, sizeof v, "%d DAYS", s_backup_keep);
-        list_item(bk, sizeof bk, IC_EXPORT " BACKUPS", v);
-        const char *const items[] = { bk, IC_FOLDER " RESTORE SETTINGS" };
-        const int r = run_list(IC_EXPORT " SAVES", items, 2, sel);
+        if (s_backup_keep <= 0) snprintf(v, sizeof v, "ALL"); else if (s_backup_keep == 1) snprintf(v, sizeof v, "NEWEST"); else snprintf(v, sizeof v, "%d DAYS", s_backup_keep);
+        /* (2027-01-02, owner: it was not clear which is which) the games' save copies, and TamaNest's own settings */
+        list_item(bk, sizeof bk, IC_EXPORT " GAME SAVES", v);
+        const char *const items[] = { bk, IC_COG " TAMANEST SETTINGS" };
+        const int r = run_list(IC_EXPORT " BACKUPS", items, 2, sel);
         if (r < 0) return;
         sel = r;
         if (r == 0) {
             s_backup_keep = s_backup_keep == 7 ? 30 : s_backup_keep == 30 ? 1 : s_backup_keep == 1 ? 0 : 7;
             save_flag("bkkeep", s_backup_keep);
-            tool_msg(IC_EXPORT " BACKUPS", s_backup_keep == 0 ? "A COPY OF EACH SAVE IS KEPT EVERY DAY IN SAVES/BACKUPS, AND NONE ARE DELETED."
-                                          : s_backup_keep == 1 ? "ONLY THE NEWEST DAILY COPY OF EACH SAVE IS KEPT IN SAVES/BACKUPS."
-                                          : s_backup_keep == 30 ? "A COPY OF EACH SAVE IS KEPT EVERY DAY IN SAVES/BACKUPS, FOR 30 DAYS."
-                                          : "A COPY OF EACH SAVE IS KEPT EVERY DAY IN SAVES/BACKUPS, FOR 7 DAYS.", NULL);
+            tool_msg(IC_EXPORT " GAME SAVES", s_backup_keep == 0 ? "A COPY OF EACH GAME'S SAVE IS KEPT EVERY DAY IN SAVES/BACKUPS, AND NONE ARE DELETED."
+                                          : s_backup_keep == 1 ? "ONLY THE NEWEST DAILY COPY OF EACH GAME'S SAVE IS KEPT IN SAVES/BACKUPS."
+                                          : s_backup_keep == 30 ? "A COPY OF EACH GAME'S SAVE IS KEPT EVERY DAY IN SAVES/BACKUPS, FOR 30 DAYS."
+                                          : "A COPY OF EACH GAME'S SAVE IS KEPT EVERY DAY IN SAVES/BACKUPS, FOR 7 DAYS.", NULL);
         } else settings_restore_ask(false);
     }
 }
@@ -20107,7 +20182,7 @@ static void settings_menu(void)
         list_item(ez, sizeof ez, IC_TOOLS " EZTOOLS", s_ez_on ? "ON" : "OFF");
         list_item(wf, sizeof wf, IC_WIFI " WI-FI", ">");
         list_item(gl, sizeof gl, IC_FOLDER " ROMS", ">");
-        list_item(sv, sizeof sv, IC_EXPORT " SAVES", ">");
+        list_item(sv, sizeof sv, IC_EXPORT " BACKUPS", ">");
         /* regrouped 2026-12-21 (owner), 2027-01-02: CONTROLS (buttons, quick menu key, quick quit), EZTOOLS, WI-FI, SAVES */
         const char *const items[] = { b, so, ex, sc, mn, co, ez, dt, wf, gl, sv, IC_UPDATE " UPDATE" };
         int r = run_list("\x01 SETTINGS",items,sizeof items/sizeof items[0],sel);
@@ -20151,6 +20226,7 @@ static void ui_task(void *arg)
 {
     keys_init();
     settings_restore_offer();                      /* (2027-01-02) after an install that erased the settings: from the SD card */
+    pick_convert_text();                           /* (2027-01-02) picture choices as numbers (frees settings room) */
     brightness_load_apply();
 #if TL_MENUSHOT
     s_brightness = 40; s_sound = 50;                 /* README screenshots: the same values as the older pictures */
@@ -20631,6 +20707,10 @@ static void ui_task(void *arg)
         for (int i = 0; i < nc; i++) if (ids[i] == cat_id) cat_sel = i;   /* (keep the item chosen, wherever it moved) */
         if (cat_sel >= nc) cat_sel = 0;
         s_list_sep = games;                            /* (owner 2026-12-22: SETTINGS and SCREENSHOTS under the line too) */
+        if (s_nvs_full && !s_nvs_full_told) {    /* (2027-01-02) a setting could not be saved: say so once */
+            s_nvs_full_told = true;
+            tool_msg(IC_COG " SETTINGS", "TAMANEST'S SETTINGS STORAGE IS FULL, SO A SETTING COULD NOT BE SAVED. PLEASE REPORT THIS ON DISCORD OR GITHUB.", NULL);
+        }
         int r = run_list_refresh(IC_HOME " TAMANEST", cats, nc, &cat_sel, 1000);
         s_list_sep = -1;
         cat_id = ids[cat_sel < nc ? cat_sel : 0];
