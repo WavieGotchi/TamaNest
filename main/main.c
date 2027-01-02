@@ -460,7 +460,7 @@ static volatile uint8_t s_audio_mode;
 static int s_def_size_q = 12;                     /* 8 SMALL, 12 PERFECT (1.54 NORMAL), 14 LARGE, 15 FULL, 16 1.54 SHARP */
 static int s_def_audio = 2;                       /* CL_AUDIO_ENHANCED */
 static volatile int s_dmc_zoom = 4;   /* (2026-12-28) the Digimon picture's zoom (dc_zoom), for the SIZE SMALL layout */
-static bool s_cls_gaps = true, s_cls_ghost = true; /* (2026-12-31, Discord) classic PICTURE > LCD GAPS / GHOSTING, per game (GFLAG "lg" / "lh"); ON unless the game has its own (owner 2027-01-02) */
+static bool s_cls_gaps = true, s_cls_ghost = false; /* (2026-12-31, Discord) classic PICTURE > LCD GAPS / GHOSTING, per game (GFLAG "lg" / "lh"); unless the game has its own: GAPS on, GHOSTING off (owner 2027-01-02) */
 static int s_pink_poop;            /* (2026-12-30, Discord: "make the poop pink like the TV show") Digimon Color / Pendulum Color, per game:
                                     * POOP COLOUR 0 normal, 1 pink, 2 rainbow (2026-12-31) */
 static volatile bool s_dmc_active;  /* (Rurounik R26) a Digimon Color / Pendulum Color game: GPCE4 owns its CPU, so s_emu stays NULL */
@@ -5643,12 +5643,7 @@ static uint32_t play_secs(const char *file)
 /* RECENT (2026-12-25, owner): when a game was last played = its save's date (written when the game is left), the same
  * date the list shows; never played = 0 (last) */
 static void save_path(char *out, size_t n, const char *romfile, const char *ext);
-static uint32_t played_at(const char *file)
-{
-    char path[160]; struct stat st;
-    save_path(path, sizeof path, file, ".sav");
-    return stat(path, &st) == 0 && st.st_mtime > 0 ? (uint32_t)st.st_mtime : 0;
-}
+static uint32_t played_stamp(const char *file);   /* (SORT RECENT: the .sav's date, from one listing of saves/) */
 static void play_add(const char *file, uint32_t secs)
 {
     if (!file[0] || !secs) return;
@@ -11258,6 +11253,7 @@ static void scan_roms(void)
         memcpy(wdir, s_rom_dir, (size_t)walked_n * sizeof wdir[0]); memcpy(wreal, s_rom_real, (size_t)walked_n * sizeof wreal[0]);
     }
     if (s_rom_count >= MAX_ROMS) ESP_LOGW(TAG, "Game list full: only the first %d ROMs found are listed", MAX_ROMS);
+    int64_t ph[8]; ph[0] = esp_timer_get_time();   /* (2027-01-02: where the list time goes, developer builds) */
 #if !TL_DIGIVICE
     {   /* (2026-12-31) Digivice games are not in this release: their files are left out of the lists */
         int k = 0, hid = 0;
@@ -11270,7 +11266,9 @@ static void scan_roms(void)
         if (hid) ESP_LOGI(TAG, "%d Digivice file(s) not listed (not in this version)", hid);
     }
 #endif
+    ph[1] = esp_timer_get_time();
     for (int i = 0; i < s_rom_count; i++) rom_display_name(s_rom_file[i], s_rom_name[i], sizeof s_rom_name[0]);
+    ph[2] = esp_timer_get_time();
     {   /* stored ROMs whose files are gone free their space (2026-11-22) */
         static EXT_RAM_BSS_ATTR uint32_t ids[MAX_ROMS];
         for (int i = 0; i < s_rom_count; i++) ids[i] = rs_fnv((const uint8_t *)s_rom_file[i], strlen(s_rom_file[i]));
@@ -11278,9 +11276,11 @@ static void scan_roms(void)
     }
     /* Order (2026-11-21): by release year, oldest first, then by name; unknown years last. Alternatives the
      * owner may choose later: newest first, by popularity (a fixed ranking), alphabetical. */
+    ph[3] = esp_timer_get_time();
     static EXT_RAM_BSS_ATTR uint32_t pt[MAX_ROMS];
     if (s_rom_order == 3) for (int i = 0; i < s_rom_count; i++) pt[i] = play_secs(s_rom_file[i]);
-    if (s_rom_order == 4) for (int i = 0; i < s_rom_count; i++) pt[i] = played_at(s_rom_file[i]);
+    if (s_rom_order == 4) for (int i = 0; i < s_rom_count; i++) pt[i] = played_stamp(s_rom_file[i]);
+    ph[4] = esp_timer_get_time();
     for (int i = 1; i < s_rom_count; i++)
         for (int j = i; j > 0; j--) {
             const char *ya = rom_year(s_rom_file[j - 1]), *yb = rom_year(s_rom_file[j]);
@@ -11300,6 +11300,7 @@ static void scan_roms(void)
     /* Same model more than once (e.g. an English and a Japanese dump - their code fingerprints are identical,
      * only text and pictures differ): add the language from the file name, so the rows can be told apart
      * (owner 2026-11-22). Names with en/eng/english -> EN, jp/jpn/ja/japan -> JP. */
+    ph[5] = esp_timer_get_time();
     for (int i = 0; i < s_rom_count; i++) {
         RomModel mi = rom_info(s_rom_file[i])->m;
         bool dup = false;
@@ -11319,8 +11320,13 @@ static void scan_roms(void)
         const bool has = lang && nl >= 3 && s_rom_name[i][nl - 3] == ' ' && !strcmp(s_rom_name[i] + nl - 2, lang);
         if (lang && !has && nl + 3 < sizeof s_rom_name[0]) { strcat(s_rom_name[i], " "); strcat(s_rom_name[i], lang); }
     }
+    ph[6] = esp_timer_get_time();
     rom_idx_save();
-    ESP_LOGI(TAG, "Found %d ROM(s) in /sdcard/roms in %lld ms (%d file(s) read)", s_rom_count, (esp_timer_get_time() - scan_t0) / 1000, s_ridx_reads - reads0);
+    ph[7] = esp_timer_get_time();
+    if (TL_DEVLOG) ESP_LOGI(TAG, "Found %d ROM(s) in /sdcard/roms in %lld ms (%d file(s) read) | walk %lld, names %lld, order data %lld, sort %lld, index %lld ms",
+             s_rom_count, (esp_timer_get_time() - scan_t0) / 1000, s_ridx_reads - reads0, (ph[0] - scan_t0) / 1000, (ph[2] - ph[0]) / 1000,
+             (ph[4] - ph[3]) / 1000, (ph[6] - ph[4]) / 1000, (ph[7] - ph[6]) / 1000);
+    else ESP_LOGI(TAG, "Found %d ROM(s) in /sdcard/roms in %lld ms (%d file(s) read)", s_rom_count, (esp_timer_get_time() - scan_t0) / 1000, s_ridx_reads - reads0);
 }
 
 #define TITLE_Y    22    /* menu title, just below the clock/battery row (was 40, owner 2026-11-22) */
@@ -11572,6 +11578,18 @@ static void pet_stamps(const char *file, uint32_t st[6])   /* size and date of t
         st[2 * k] = st[2 * k + 1] = 0xFFFFFFFFu;
         for (int i = 0; i < s_sst_n; i++) if (s_sst[i].h == h) { st[2 * k] = s_sst[i].size; st[2 * k + 1] = s_sst[i].when; break; }
     }
+}
+/* (2027-01-02, owner: game lists still slow with SORT RECENT - one stat of saves/<game>.sav per game, ~14 ms each with
+ * a big saves folder, 0.9 s for 64 games) the .sav's date from the one listing of saves/ above, as a number that sorts
+ * like the date (FAT date << 16 | time; 0 = no save). */
+static uint32_t played_stamp(const char *file)
+{
+    if (s_sst_n < 0) save_stamps_scan();
+    char path[160]; save_path(path, sizeof path, file, ".sav");
+    const char *nm = strrchr(path, '/') + 1;
+    const uint32_t h = rs_fnv((const uint8_t *)nm, strlen(nm));
+    for (int i = 0; i < s_sst_n; i++) if (s_sst[i].h == h) return s_sst[i].when ? s_sst[i].when : 1;
+    return 0;
 }
 static uint32_t pet_look(void) { return s_pet_classic && menu_dark() ? (uint32_t)PAL[0] | (uint32_t)PAL[2] << 16 : 0; }
 static void pet_cache_load(void)                   /* the entries kept on the card, not yet checked */
@@ -11825,7 +11843,7 @@ static void draw_list(const char *title, const char *const *items, int n, int se
                 while (ll && lab[ll - 1] == ' ') lab[--ll] = 0;
                 const unsigned char c0 = (unsigned char)lab[0]; const bool icon = c0 < 32 || c0 > 126;
                 const char *txt = lab + (icon ? 1 : 0); if (icon && *txt == ' ') txt++;
-                const int x0 = tx + (icon ? 10 : 0), room = vx - 8 - x0, over = (int)strlen(txt) * 8 - room;
+                const int x0 = tx + (icon ? 16 : 0), room = vx - 8 - x0, over = (int)strlen(txt) * 8 - room;
                 if (icon) { char ic[2] = { lab[0], 0 }; vlcd_text(tx, y + 2, ic, on ? 2 : 1); }
                 vlcd_text(vx, y + 2, val, on ? 2 : 1);
                 if (on && over > 0) {
@@ -12561,22 +12579,45 @@ static void skin_classic_load(const char *filename)  /* classics: screen and ico
         /* read with 64x64 pixels per icon: coverage for the full-resolution icons, and bit masks (screenshots) */
         const int per = nic / 2;                   /* icons per row in the two-row layout */
         const bool row = iw >= nic * ih / 2;       /* one row of all of them, else two rows */
-        /* (2027-01-02, Discord: Tama-Go icons) a square picture = the whole game screen with each icon where it shows:
-         * read at 3 pixels per game pixel and each icon cut from its own place (cells[]) */
+        /* (2027-01-02, Discord: Tama-Go icons) a square picture = the whole game screen with an icon near each of its
+         * places. (owner: cut at the game's exact places the artist's icons were cropped - they sit a little off and are
+         * drawn bigger) each icon is found in its part of the picture (a fifth of the width, top or bottom half) and
+         * scaled to fill its place, centred. Read at 4 pixels per game pixel. */
         const bool place = iw == ih && nic == 10;
-        const int W = place ? 384 : row ? nic * 64 : per * 64, H = place ? 384 : row ? 64 : 128;
+        const int W = place ? 512 : row ? nic * 64 : per * 64, H = place ? 512 : row ? 64 : 128;
         uint16_t *ip = heap_caps_malloc(W * H * 2, MALLOC_CAP_SPIRAM); uint8_t *ia = heap_caps_malloc(W * H, MALLOC_CAP_SPIRAM);
         s_skin_ic64 = heap_caps_malloc((size_t)nic * 64 * 64, MALLOC_CAP_SPIRAM);
         if (ip && ia && s_skin_ic64 && img_load(fn, W, H, ip, ia, NULL, NULL, err, sizeof err)) {
-            for (int k = 0; k < nic; k++) {
+            #define ICON_INK(px) ({ const uint16_t c_ = ip[px]; int l_ = ((c_ >> 11) * 8 * 30 + ((c_ >> 5) & 63) * 4 * 59 + (c_ & 31) * 8 * 11) / 100; \
+                                    int d_ = (224 - l_) * 255 / 160; d_ = d_ < 0 ? 0 : d_ > 255 ? 255 : d_; ia[px] * d_ / 255; })
+            if (place) for (int k = 0; k < nic; k++) {
+                uint8_t *out = s_skin_ic64 + k * 4096;
+                memset(out, 0, 4096);
+                const int rx0 = (k % 5) * W / 5, rx1 = (k % 5 + 1) * W / 5, ry0 = k < 5 ? 0 : H / 2, ry1 = k < 5 ? H / 2 : H;
+                int bx0 = W, by0 = H, bx1 = -1, by1 = -1;   /* where this icon is drawn */
+                for (int y = ry0; y < ry1; y++)
+                    for (int x = rx0; x < rx1; x++)
+                        if (ICON_INK(y * W + x) >= 64) { if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (y < by0) by0 = y; if (y > by1) by1 = y; }
+                if (bx1 < 0) continue;                /* (nothing drawn there: no icon) */
+                const int bw = bx1 - bx0 + 1, bh = by1 - by0 + 1, side = bw > bh ? bw : bh;
+                const int fit = 60, ox = (64 - fit * bw / side) / 2, oy = (64 - fit * bh / side) / 2;   /* (a thin margin like the game's own icons) */
+                for (int y = 0; y < 64; y++)
+                    for (int x = 0; x < 64; x++) {
+                        /* the picture pixels this output pixel covers (at least one) */
+                        const int sx0 = bx0 + (x - ox) * side / fit, sx1 = bx0 + (x - ox + 1) * side / fit;
+                        const int sy0 = by0 + (y - oy) * side / fit, sy1 = by0 + (y - oy + 1) * side / fit;
+                        if (sx0 < bx0 || sy0 < by0 || sx0 > bx1 || sy0 > by1) continue;
+                        uint32_t sum = 0, cnt = 0;
+                        for (int j = sy0; j <= (sy1 > sy0 ? sy1 - 1 : sy0) && j <= by1; j++)
+                            for (int i = sx0; i <= (sx1 > sx0 ? sx1 - 1 : sx0) && i <= bx1; i++, cnt++) sum += (uint32_t)ICON_INK(j * W + i);
+                        out[y * 64 + x] = (uint8_t)(cnt ? sum / cnt : 0);
+                    }
+            }
+            else for (int k = 0; k < nic; k++) {
                 const int ox = row ? k * 64 : (k % per) * 64, oy = row ? 0 : (k / per) * 64;
                 for (int y = 0; y < 64; y++)
                     for (int x = 0; x < 64; x++) {
-                        int sx = ox + x, sy = oy + y;
-                        if (place) {                  /* (the icon's cell, 20 game pixels = 60 picture pixels, stretched to 64) */
-                            sx = cells[k][0] * 3 + x * cells[k][2] * 3 / 64; sy = cells[k][1] * 3 + y * cells[k][3] * 3 / 64;
-                            if (sx < 0 || sy < 0 || sx >= W || sy >= H) { s_skin_ic64[k * 4096 + y * 64 + x] = 0; continue; }
-                        }
+                        const int sx = ox + x, sy = oy + y;
                         uint16_t c = ip[sy * W + sx];
                         int luma = ((c >> 11) * 8 * 30 + ((c >> 5) & 63) * 4 * 59 + (c & 31) * 8 * 11) / 100;
                         int dark = (224 - luma) * 255 / 160;   /* dark pixels are the icon, light ones are not */
@@ -12609,6 +12650,7 @@ static void skin_classic_load(const char *filename)  /* classics: screen and ico
                         }
                 cls_set_skin_icons20((const uint32_t (*)[20])icons20);
             }
+            #undef ICON_INK
             s_skin_ic_n = nic;
             ESP_LOGI(TAG, "Skin: icons picture %s (%dx%d, %d icons, %s)", fn + 8, iw, ih, nic, place ? "placed as on the screen" : row ? "one row" : "two rows");
         } else {
@@ -13691,7 +13733,7 @@ static int cls_scan(ClsRom *out, int max)
 static void cls_sort(ClsRom *out, int n)
 {
     if (s_rom_order == 3) for (int i = 0; i < n; i++) out[i].secs = play_secs(out[i].file);
-    if (s_rom_order == 4) for (int i = 0; i < n; i++) out[i].secs = played_at(out[i].file);
+    if (s_rom_order == 4) for (int i = 0; i < n; i++) out[i].secs = played_stamp(out[i].file);
     for (int i = 1; i < n; i++)
         for (int j = i; j > 0; j--) {
             const ClsRom *a = &out[j - 1], *b = &out[j];
