@@ -70,7 +70,7 @@ static esp_err_t colour_station(const char **why)
         static char reason[21];
         snprintf(reason,sizeof reason,"WI-FI START %04X",(unsigned)status&65535u);
         *why=reason;
-    }else status=wifi_connect(s_wifi_ssid,s_wifi_pass,12000,why);
+    }else{status=wifi_connect(s_wifi_ssid,s_wifi_pass,12000,why);if(status!=ESP_OK)status=wifi_try_saved(12000,why);}   /* (TamaNest 2027-01-02: other saved networks) */
     g_wifi_lean=false;
     return status;
 }

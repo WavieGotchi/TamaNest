@@ -3,25 +3,28 @@
 #include "dmc.h"
 
 /* Reserve a solo C for the TamaNest Quick Menu. Forward taps on release.
- * Never join a synthetic tap to the next physical button. */
+ * Never join a synthetic tap to the next physical button.
+ * (TamaNest 2027-01-02) k: the reserved key (4 = C as before, 1 = A) - SETTINGS > QUICK MENU KEY / QUICK QUIT. */
 typedef struct {
     int64_t start, pulse, tap_end;
     bool held, combo, second;   /* (TamaNest 2026-12-22) second: this C hold follows a C tap = save and quit */
+    uint8_t k;
 } DcHostKeys;
 
 static inline uint8_t dc_game_keys(DcHostKeys *c, uint8_t keys, int64_t now)
 {
+    const uint8_t k=c->k ? c->k : 4, others=(uint8_t)(7 & ~k);
     if(keys)c->pulse=0;
-    if(keys&4){
+    if(keys&k){
         if(!c->held){c->held=true;c->second=now-c->tap_end<600000;c->start=now;c->combo=false;}
-        if(keys&3)c->combo=true;
+        if(keys&others)c->combo=true;
         return c->combo ? keys : 0;
     }
     if(c->held){
         c->held=false;
         if(!c->combo && !keys){c->pulse=now+90000;c->tap_end=now-c->start<600000 ? now : 0;}
     }
-    return now<c->pulse ? 4 : keys;
+    return now<c->pulse ? k : keys;
 }
 
 /* Resolve chords on the emulation worker, before injecting any button.

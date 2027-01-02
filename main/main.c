@@ -9,6 +9,7 @@
  * The whole 480x480 screen is one image (s_fb) that we draw ourselves; LVGL is only used to send it to the display.
  * Menus are drawn on a 160x160 "virtual LCD" with an 8x8 pixel font and scaled 3x, for an LCD look. */
 #include <stdio.h>
+#include <stdarg.h>
 #include <stdlib.h>
 #include "dmc.h"
 #include "digivice.h"   /* (Rurounik R71-R78) Digivice D-3 / D-Ark / 25th */
@@ -107,6 +108,7 @@ extern bool irl_plus_idle(bool armed);
 #include "psa/crypto.h"
 #include "update_key.h"
 #include "dlc.h"
+#include "settings_backup.h"
 #include "about_qr.h"
 #include "libs/qrcode/qrcodegen.h"            /* LVGL's copy of Nayuki's QR code generator (MIT) */
 #include "tinyusb.h"
@@ -146,6 +148,21 @@ static const char *TAG = "TamaNest";
 #endif
 #define MENU_HOLD_MS 2000   /* in a game: C held this long = quick menu; C tap then C held = back to the ROM menu */
 #define DOUBLE_TAP_MS 500   /* the tap before the hold must be shorter than this, and the gap too */
+typedef struct { int64_t down_since, last_down, last_up; bool dbl; } KeyHold;   /* (a key's hold, and whether a tap came just before) */
+static void kh_update(KeyHold *h, bool down, int64_t now)
+{
+    if (down) {
+        if (!h->down_since) {
+            h->dbl = now - h->last_up < DOUBLE_TAP_MS * 1000LL && h->last_up - h->last_down < DOUBLE_TAP_MS * 1000LL;
+            h->last_down = h->down_since = now;
+        }
+    } else if (h->down_since) { h->last_up = now; h->down_since = 0; }
+}
+/* (2027-01-02, Discord: C started things in the game before the menu opened) SETTINGS > QUICK MENU KEY (A or C, held 2 s) and
+ * QUICK QUIT (A, C or OFF: tapped, then held 2 s). NVS settings/qmkey, settings/qquit. */
+static uint8_t s_menu_key = 4, s_quit_key = 4;
+static bool s_ez_on = true;                            /* (2027-01-02, Discord) SETTINGS > EZTOOLS ON/OFF: OFF hides them in every game */
+static int s_backup_keep = 7;                          /* (2027-01-02, Discord) SETTINGS > SAVES > BACKUPS: days kept, 1 = last only, 0 = all */
 
 /* Start-up benchmark: run the first BENCH_CYCLES of the Plus Color ROM with idle skipping off and log
  * ESP cycles per guest cycle plus a fingerprint of the guest state (to catch behaviour changes). */
@@ -4255,6 +4272,7 @@ static void mem_watch_begin(const char *rom)       /* a game starts (shell_load)
 }
 static void mem_watch_end(void)                    /* the game has ended */
 {
+    settings_backup_write(SETTINGS_BACKUP_PATH);   /* (2027-01-02) the settings on the SD card too, if they changed */
     report_set_game(NULL);
     if (!s_mw.on) return;
     mem_watch_sample();
@@ -6833,16 +6851,17 @@ static void save_daily_backup(const char *romfile, const char *path)
     mkdir(SAVE_BACKUP_DIR, 0777);
     if (rename(path, bk) != 0) { ESP_LOGW(TAG, "Daily backup: could not move %s", path); return; }
     ESP_LOGI(TAG, "Daily backup: %s", bk);
-    /* keep the newest SAVE_BACKUP_DAYS of this game (names sort by date) */
-    static EXT_RAM_BSS_ATTR char names[24][120];
+    /* keep the newest s_backup_keep of this game (names sort by date; SETTINGS > SAVES > BACKUPS, 0 = all) */
+    if (s_backup_keep <= 0) return;
+    static EXT_RAM_BSS_ATTR char names[64][120];
     int n = 0;
     DIR *d = opendir(SAVE_BACKUP_DIR);
     if (!d) return;
     struct dirent *e;
-    while ((e = readdir(d)) && n < 24)
+    while ((e = readdir(d)) && n < 64)
         if (backup_name_of(e->d_name, base)) snprintf(names[n++], sizeof names[0], "%s", e->d_name);
     closedir(d);
-    while (n > SAVE_BACKUP_DAYS) {
+    while (n > s_backup_keep) {
         int old = 0;
         for (int i = 1; i < n; i++) if (strcmp(names[i], names[old]) < 0) old = i;
         snprintf(bk, sizeof bk, SAVE_BACKUP_DIR "/%s", names[old]);
@@ -10353,8 +10372,8 @@ static void game_loop_run(void)
     bool dirty = false;
     uint32_t sleeps_mark = 0, idle_mark = 0;
     int64_t dirty_since = 0;
-    int64_t c_down_since = 0, c_last_up = 0, c_last_down = 0;
-    bool c_double = false, c_block = true;          /* C may still be held from the menu */
+    KeyHold kh_a = { 0 }, kh_c = { 0 };               /* (2027-01-02) the quick menu key and the QUICK QUIT key (A or C) */
+    uint8_t c_block = 5;                              /* keys held from the menu: not for the game until released */
     if (s_bat_pct != -2) xSemaphoreGive(s_present_req);   /* draw the known level at once */
     int64_t low_since = 0;
     s_low_exit = false;
@@ -10398,7 +10417,7 @@ static void game_loop_run(void)
         uint8_t keys_game = mix_pet ? nest_input(now) : s_keys;
         qm_hold &= s_keys;                                /* keys still held from the quick menu: not for the game */
         keys_game &= (uint8_t)~qm_hold;
-        s_btn_mask = (uint8_t)((c_block ? (keys_game & ~4) : keys_game) | (now < wake_until ? 1 : 0)
+        s_btn_mask = (uint8_t)((keys_game & ~c_block) | (now < wake_until ? 1 : 0)
                              | (care_c_from && now >= care_c_from && now < care_c_from + 150000 ? 4 : 0));   /* the C that closed a menu is not for the game */
         if (s_t18 || s_mix_audio) {
             const bool notify=s_t18 && s_pet_asleep && s_btn_mask!=s_kq_last;
@@ -10622,7 +10641,7 @@ static void game_loop_run(void)
                 s_cls_act = esp_timer_get_time();
                 keys_poll();
                 qm_hold = s_keys;                     /* (the key that closed the menu is not for the game) */
-                c_down_since = 0; c_block = (s_keys & 4) != 0;
+                kh_a.down_since = kh_c.down_since = 0; c_block = s_keys & 5;
                 last_frame = 0;
                 continue;
             }
@@ -10636,14 +10655,18 @@ static void game_loop_run(void)
         }
         /* C button: held 2 s = quick menu (game keeps running); tap, then hold 2 s = save and back to the
          * ROM menu. The game also sees the C presses, as before with A. */
-        if (c_block) { if (!(s_keys & 4)) c_block = false; }
-        else if ((s_cls ? s_keys == 4 : (s_keys & 4)) && !(s_cls && fl_busy())) {   /* (not in the middle of a Friends link: C
-                                                    * is the game's; classics: C alone, A+C is a chord for the game) */
-            if (!c_down_since) {
-                c_double = now - c_last_up < DOUBLE_TAP_MS * 1000LL && c_last_up - c_last_down < DOUBLE_TAP_MS * 1000LL;
-                c_last_down = c_down_since = now;
-            } else if (now - c_down_since >= MENU_HOLD_MS * 1000LL) {
-                if (c_double) break;                      /* back to the ROM menu (saves) */
+        /* The quick menu key (SETTINGS: A or C) held 2 s = quick menu (the game keeps running); the QUICK QUIT key (A, C or
+         * OFF) tapped, then held 2 s = save and back to the game list. C counts with other keys held (as before), A only on
+         * its own (A+B is a chord some games use); classics: on its own either way (A+C is a chord for the game). */
+        c_block &= s_keys;                                /* (keys from a menu: not counted until released) */
+        {
+            const bool link_busy = s_cls && fl_busy();    /* (not in the middle of a Friends link: the keys are the game's) */
+            kh_update(&kh_a, !(c_block & 1) && !link_busy && s_keys == 1, now);
+            kh_update(&kh_c, !(c_block & 4) && !link_busy && (s_cls ? s_keys == 4 : (s_keys & 4) != 0), now);
+            KeyHold *qk = s_quit_key == 1 ? &kh_a : s_quit_key == 4 ? &kh_c : NULL;
+            KeyHold *mk = s_menu_key == 1 ? &kh_a : &kh_c;
+            if (qk && qk->down_since && qk->dbl && now - qk->down_since >= MENU_HOLD_MS * 1000LL) break;   /* back to the game list (saves) */
+            if (mk->down_since && now - mk->down_since >= MENU_HOLD_MS * 1000LL && !(qk == mk && mk->dbl)) {
                 if (s_cls) pad_reset();                   /* (no finger / A held on a button while the menu is open) */
                 const bool scr_was_on = game_scr_on();
                 quick_menu();
@@ -10659,11 +10682,11 @@ static void game_loop_run(void)
                 keys_poll();
                 qm_hold = s_keys;                         /* e.g. the B that chose SNAPSHOT / RESTART ROM */
                 if (s_export_req || s_quit_req) break;                  /* EXPORT ROM + EXIT */
-                c_down_since = 0; c_block = true;          /* ignore C until it is released */
+                kh_a.down_since = kh_c.down_since = 0; c_block = 5;   /* ignore A and C until released */
                 last_frame = 0;
                 continue;
             }
-        } else if (c_down_since) { c_last_up = now; c_down_since = 0; }
+        }
 
         /* Show a frame once the game has finished drawing it (no screen writes for 15 ms), so new screens
          * appear in one go instead of top to bottom; during long animations still at least every 120 ms. */
@@ -11818,6 +11841,10 @@ static void brightness_load_apply(void)
         if (s_brightness != TL_SET_BRIGHT) { s_brightness = TL_SET_BRIGHT; save_flag("bright", s_brightness); ESP_LOGW(TAG, "Test build: brightness set to %d%%", s_brightness); }
 #endif
         if (nvs_get_i32(nvs, "sound", &v) == ESP_OK && v >= 0 && v <= 100) s_sound = (int)v;
+        if (nvs_get_i32(nvs, "qmkey", &v) == ESP_OK && (v == 1 || v == 4)) s_menu_key = (uint8_t)v;      /* (2027-01-02) */
+        if (nvs_get_i32(nvs, "qquit", &v) == ESP_OK && (v == 0 || v == 1 || v == 4)) s_quit_key = (uint8_t)v;
+        if (nvs_get_i32(nvs, "eztools", &v) == ESP_OK) s_ez_on = v != 0;
+        if (nvs_get_i32(nvs, "bkkeep", &v) == ESP_OK && v >= 0 && v <= 60) s_backup_keep = (int)v;
         if (nvs_get_i32(nvs, "colour", &v) == ESP_OK && v >= 50 && v <= SAT_MAX) s_colour = (int)v;
         const bool had_look = nvs_get_i32(nvs, "lcdlook", &v) == ESP_OK;
         if (had_look) s_lcd_look = v != 0;
@@ -16183,35 +16210,109 @@ static bool cls_ez_run(unsigned cmd, uint32_t v)
     } while (esp_timer_get_time() - t0 < 15000000);
     return false;
 }
-/* GAME INFO (2026-12-26, Discord request with MISTAKES): what TamaNest knows about the pet right now. */
+/* GAME INFO (2026-12-26, Discord request with MISTAKES): what TamaNest knows about the game and the pet right now.
+ * (2027-01-02, Discord requests) in every game: its name and file, and the time to the next growth where the game's own
+ * growth timer is known (colour Tamagotchis with an EZGROW profile: age in minutes against the game's next threshold;
+ * Meets/On/Some and M!X: Param +0x1C against 60 / 1500 / 2940; Digimon Color / Pendulum Color: its own countdown). The
+ * pet's values are read on the emulator task (info_job). */
+typedef struct { char lab[10][16]; char val[10][28]; int n, coin; const char *note; } InfoRows;
+static InfoRows s_info;
+static void info_minutes(char *o, size_t n, long m)
+{
+    if (m <= 0) snprintf(o, n, "ANY MINUTE");
+    else if (m >= 1440) snprintf(o, n, "IN %ldD %ldH", m / 1440, m / 60 % 24);
+    else if (m >= 60) snprintf(o, n, "IN %ldH %ldM", m / 60, m % 60);
+    else snprintf(o, n, "IN %ld MIN", m);
+}
+static void info_add(InfoRows *r, const char *lab, const char *fmt, ...)
+{
+    if (r->n >= 10) return;
+    snprintf(r->lab[r->n], sizeof r->lab[0], "%s", lab);
+    va_list ap; va_start(ap, fmt); vsnprintf(r->val[r->n], sizeof r->val[0], fmt, ap); va_end(ap);
+    r->n++;
+}
+static void info_head(InfoRows *r)
+{
+    r->n = 0; r->coin = -1; r->note = NULL;
+    info_add(r, "GAME", "%s", s_loading_name[0] ? s_loading_name : "?");
+    char f[28]; const size_t fl = strlen(s_game_file);
+    if (fl > 24) snprintf(f, sizeof f, "%.11s..%s", s_game_file, s_game_file + fl - 11); else snprintf(f, sizeof f, "%s", s_game_file);
+    info_add(r, "FILE", "%s", f);
+}
+static void info_job(void *a)                      /* emulator task */
+{
+    InfoRows *r = a;
+    info_head(r);
+    if (s_cls) {
+        int h, p, cm, nh;
+        if (cls_care(&h, &p, &cm, &nh)) {
+            if (cm >= 0) info_add(r, "CARE MISTAKES", "%d", cm);
+            info_add(r, "HUNGER", h & 1 ? "%d.5 OF %d" : "%d OF %d", h / 2, nh);
+            info_add(r, "HAPPINESS", p & 1 ? "%d.5 OF %d" : "%d OF %d", p / 2, nh);
+        }
+        const int age = cls_pet_age();
+        if (age >= 0) info_add(r, "AGE", "%d", age);
+        return;
+    }
+    PetNow pn;
+    if (!pet_now(&pn)) return;
+    if (pn.cm >= 0) info_add(r, "CARE MISTAKES", "%d", pn.cm);
+    info_add(r, "HUNGER", "%d OF %d", pn.hun, pn.hunmax);
+    info_add(r, "HAPPINESS", "%d OF %d", pn.hap, pn.hapmax);
+    r->coin = r->n; info_add(r, "POINTS", "%lu", (unsigned long)pn.pts);
+    long left = -2;                                 /* minutes to the next growth, -1 = none (grown up), -2 = not known */
+    bool waiting = false;
+    if (s_t18 || mix_pet) {
+        const int st = s_t18 ? t18g_param_rd(0x52, 1) : mix_read_param(s_emu, mix_pet, 0x52, 1);
+        const int fl = s_t18 ? t18g_param_rd(0x0C, 1) : mix_read_param(s_emu, mix_pet, 0x0C, 1);
+        const long age = s_t18 ? (long)(uint32_t)t18g_param_rd(0x1C, 4) : (long)(uint32_t)mix_read_param(s_emu, mix_pet, 0x1C, 4);
+        if (st >= 1 && st <= 3) { left = (long)EG_AGE[st] - age; waiting = fl >= 0 && (fl & 0x80); }
+        else if (st >= 4) left = -1;
+    } else if (s_emu) {
+        uint32_t rv, fp; const R18GrowProfile *gp = r41_grow_loaded(s_emu, &rv, &fp);
+        if (gp) {
+            const int st = mem_read8(s_emu, gp->stage);
+            const uint16_t th = r18_grow_threshold(gp, (unsigned)st);
+            if (th) left = (long)th - (long)mem_read16(s_emu, gp->age);
+            else if (st >= gp->adult_stage) left = -1;
+        }
+    }
+    if (waiting) info_add(r, "NEXT GROWTH", "WAITING");
+    else if (left >= 0 || left == -1) { char t[24]; if (left == -1) snprintf(t, sizeof t, "GROWN UP"); else info_minutes(t, sizeof t, left); info_add(r, "NEXT GROWTH", "%s", t); }
+    if (pn.cm >= 0 && s_emu && !s_t18 && !mix_pet) r->note = "MISTAKES: THIS GROWTH STAGE";
+    else if (left >= 0) r->note = "A SLEEPING PET GROWS WHEN IT WAKES";
+}
+static bool info_draw_wait(const InfoRows *r)      /* draws the rows; waits ~0.5 s; true = C/B pressed */
+{
+    vlcd_clear(0);
+    vlcd_title(IC_ABOUT " GAME INFO");
+    const int n = r->n, rh = n > 7 ? 10 : 11;
+    const int h = n ? n * rh + 6 : 30, y0 = 36 + (94 - h - (r->note ? 10 : 0)) / 2;
+    vlcd_rect(6, y0, VL - 12, h, 1);
+    if (!n) vlcd_text_small_center(y0 + 11, "NOTHING KNOWN RIGHT NOW", 2);
+    for (int i = 0; i < n; i++) {
+        const int y = y0 + 4 + i * rh;
+        if (i == r->coin) { vlcd_text(11, y - 2, IC_COIN, 2); vlcd_text_small(21, y, r->lab[i], 2, false); }
+        else vlcd_text_small(12, y, r->lab[i], 2, false);
+        const int lw = vlcd_text_small(0, 0, r->lab[i], 2, true) + (i == r->coin ? 21 : 12);
+        int vw = vlcd_text_small(0, 0, r->val[i], 2, true);
+        const int x = VL - 12 - vw;
+        vlcd_text_small(x > lw + 4 ? x : lw + 4, y, r->val[i], 2, false);
+    }
+    if (r->note) vlcd_text_small_center(y0 + h + 3, r->note, 1);
+    vlcd_text_center(134, "C:BACK", 1);
+    vlcd_clock(); vlcd_battery(); vlcd_present();
+    for (int t = 0; t < 50; t++) {
+        if (keys_poll() & 6) { while (keys_poll() & 6) vTaskDelay(pdMS_TO_TICKS(10)); return true; }
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    return false;
+}
 static void game_info_screen(void)
 {
     while (1) {
-        PetNow pn;
-        const bool ok = pet_now(&pn);
-        char v[5][24]; const char *lab[5]; int n = 0;
-        if (ok && pn.cm >= 0) { lab[n] = "CARE MISTAKES"; snprintf(v[n++], 24, "%d", pn.cm); }
-        if (ok) { lab[n] = "HUNGER"; snprintf(v[n++], 24, "%d OF %d", pn.hun, pn.hunmax); }
-        if (ok) { lab[n] = "HAPPINESS"; snprintf(v[n++], 24, "%d OF %d", pn.hap, pn.hapmax); }
-        int pts_row = -1;
-        if (ok) { pts_row = n; lab[n] = "POINTS"; snprintf(v[n++], 24, "%lu", (unsigned long)pn.pts); }
-        vlcd_clear(0);
-        vlcd_title(IC_ABOUT " GAME INFO");
-        const int h = n ? n * 12 + 8 : 30, y0 = 40 + (88 - h) / 2;
-        vlcd_rect(6, y0, VL - 12, h, 1);
-        if (!n) vlcd_text_small_center(y0 + 11, "NOTHING KNOWN RIGHT NOW", 2);
-        else if (pn.cm >= 0 && s_emu && !s_t18) vlcd_text_small_center(y0 + h + 4, "MISTAKES: THIS GROWTH STAGE", 1);   /* (colour games, seen on the Mac; Meets/On not checked yet) */   /* (the games start again at 0 when the pet grows) */
-        for (int i = 0; i < n; i++) {
-            if (i == pts_row) { vlcd_text(11, y0 + 3 + i * 12, IC_COIN, 2); vlcd_text_small(21, y0 + 5 + i * 12, lab[i], 2, false); }   /* (coin like EZGOTCHI) */
-            else vlcd_text_small(12, y0 + 5 + i * 12, lab[i], 2, false);
-            vlcd_text_small(VL - 12 - vlcd_text_small(0, 0, v[i], 2, true), y0 + 5 + i * 12, v[i], 2, false);
-        }
-        vlcd_text_center(134, "C:BACK", 1);
-        vlcd_clock(); vlcd_battery(); vlcd_present();
-        for (int t = 0; t < 50; t++) {             /* (redrawn every half second: the values change while it is open) */
-            if (keys_poll() & 6) { while (keys_poll() & 6) vTaskDelay(pdMS_TO_TICKS(10)); return; }
-            vTaskDelay(pdMS_TO_TICKS(10));
-        }
+        if (!emu_call(info_job, &s_info)) info_head(&s_info);
+        if (info_draw_wait(&s_info)) return;
     }
 }
 static bool pet_tools_menu(void)
@@ -16796,6 +16897,7 @@ static void quick_menu(void)
     mem_watch_sample();                            /* (MEMORY WATCH: largest free blocks, only here and at game end) */
     quick_menu_body();
     s_in_quick = false;
+    settings_backup_write(SETTINGS_BACKUP_PATH);  /* (2027-01-02) settings changed in the quick menu: the SD copy follows */
     s_bars_redraw = true;                          /* (MISTAKES / the pet line were kept off under the pickers) */
     if (sb_shown()) s_shotbar_redraw = true;
     if (s_present_req) xSemaphoreGive(s_present_req);
@@ -16820,7 +16922,7 @@ static void quick_menu_body(void)
         list_item(sc, sizeof sc, IC_SCREEN " PICTURE", ">");
         list_item(ex, sizeof ex, IC_EXTRAS " GAME", ">");
         char bo[24]; list_item(bo, sizeof bo, IC_SHELL " SHELL", ">");
-        const bool care = pet_known() || (s_cls && (cls_is_devil() || cls_ez_tools()));   /* (Devilgotchi: EZCARE / EZGROW) */
+        const bool care = s_ez_on && (pet_known() || (s_cls && (cls_is_devil() || cls_ez_tools())));   /* (Devilgotchi: EZCARE / EZGROW; SETTINGS > EZTOOLS OFF hides them) */
         if (care) list_item(gp, sizeof gp, IC_TOOLS " EZTOOLS", ">");
         char dl[24]; list_item(dl, sizeof dl, IC_DLC " DLC", ">");
         const char *rs = restart_armed ? IC_RESTART " RESTART: B AGAIN" : IC_RESTART " RESTART ROM";
@@ -16836,7 +16938,7 @@ static void quick_menu_body(void)
         items[n] = ex; ids[n++] = Q_EXTRAS;
         /* actions below the settings (regrouped 2026-12-21, owner) */
         if (care) { items[n] = gp; ids[n++] = Q_POINTS; }
-        if (pet_known()) { items[n] = IC_ABOUT " GAME INFO"; ids[n++] = Q_INFO; }
+        items[n] = IC_ABOUT " GAME INFO"; ids[n++] = Q_INFO;   /* (2027-01-02: every game)*/
         if (s_cls ? cls_has_figures() : s_t18 ? dlc_game_dir() != NULL : dlc_device(s_emu) != NULL) { items[n] = dl; ids[n++] = Q_DLC; }
         if (s_emu && !s_t18 && !s_cls && s_emu->dev.nfc_pn512) {   /* (4U / 4U+) */
             items[n] = IC_WIFI " 4U ONLINE"; ids[n++] = Q_4U_RECEIVE;   /* (Rurounik R99: receive an online contact at home) */
@@ -17785,6 +17887,10 @@ static void update_install(const char *now, const char *file)
 #endif
 #define UPDATE_URL_DEFAULT_UNUSED   /* GitHub Pages of github.com/WavieGotchi/TamaNest (web/) */
 static char s_wifi_ssid[33], s_wifi_pass[65], s_upd_url[128];
+/* (2027-01-02, Discord: someone moves between two places every day) up to WIFI_SAVED networks: slot 0 = "ssid"/"pass" (the
+ * last one that worked, tried first), slots 1.. = "ssid1"/"pass1", "ssid2"/"pass2". A new network goes to the front. */
+#define WIFI_SAVED 3
+static char s_wifi_alt[WIFI_SAVED - 1][33], s_wifi_altp[WIFI_SAVED - 1][65];
 static void wifi_creds_load(void)
 {
     nvs_handle_t nvs;
@@ -17792,6 +17898,11 @@ static void wifi_creds_load(void)
     if (nvs_open("wifi", NVS_READONLY, &nvs) != ESP_OK) return;
     size_t n = sizeof s_wifi_ssid; if (nvs_get_str(nvs, "ssid", s_wifi_ssid, &n) != ESP_OK) s_wifi_ssid[0] = 0;
     n = sizeof s_wifi_pass; if (nvs_get_str(nvs, "pass", s_wifi_pass, &n) != ESP_OK) s_wifi_pass[0] = 0;
+    for (int i = 0; i < WIFI_SAVED - 1; i++) {
+        char k[8];
+        snprintf(k, sizeof k, "ssid%d", i + 1); n = sizeof s_wifi_alt[i]; if (nvs_get_str(nvs, k, s_wifi_alt[i], &n) != ESP_OK) s_wifi_alt[i][0] = 0;
+        snprintf(k, sizeof k, "pass%d", i + 1); n = sizeof s_wifi_altp[i]; if (nvs_get_str(nvs, k, s_wifi_altp[i], &n) != ESP_OK) s_wifi_altp[i][0] = 0;
+    }
 #if TL_DEVLOG   /* developer builds only: another update site (local testing). Release builds always use the official
                * site, so an SD card file can never point updates at a different website (security, 2026-11-23). */
     char u[sizeof s_upd_url]; n = sizeof u;
@@ -17859,10 +17970,41 @@ static void online_host_refresh(void)              /* Wi-Fi is connected: look a
     }
     nvs_close(nvs);
 }
+static void wifi_alt_store(nvs_handle_t nvs)
+{
+    for (int i = 0; i < WIFI_SAVED - 1; i++) {
+        char k[8], kp[8]; snprintf(k, sizeof k, "ssid%d", i + 1); snprintf(kp, sizeof kp, "pass%d", i + 1);
+        if (s_wifi_alt[i][0]) { nvs_set_str(nvs, k, s_wifi_alt[i]); nvs_set_str(nvs, kp, s_wifi_altp[i]); }
+        else { nvs_erase_key(nvs, k); nvs_erase_key(nvs, kp); }
+    }
+}
+/* s_wifi_ssid/pass became the network in use: the one it replaces at the front moves down the list (no doubles) */
+static void wifi_list_front(const char *old_ssid, const char *old_pass)
+{
+    char ns[WIFI_SAVED][33], np[WIFI_SAVED][65]; int n = 0;
+    const char *cs[WIFI_SAVED] = { old_ssid }, *cp[WIFI_SAVED] = { old_pass };
+    for (int i = 0; i < WIFI_SAVED - 1; i++) { cs[i + 1] = s_wifi_alt[i]; cp[i + 1] = s_wifi_altp[i]; }
+    for (int i = 0; i < WIFI_SAVED && n < WIFI_SAVED - 1; i++)
+        if (cs[i] && cs[i][0] && strcmp(cs[i], s_wifi_ssid)) {
+            bool dup = false; for (int j = 0; j < n; j++) if (!strcmp(ns[j], cs[i])) dup = true;
+            if (!dup) { snprintf(ns[n], 33, "%s", cs[i]); snprintf(np[n], 65, "%s", cp[i]); n++; }
+        }
+    for (int i = 0; i < WIFI_SAVED - 1; i++) {
+        if (i < n) { snprintf(s_wifi_alt[i], 33, "%s", ns[i]); snprintf(s_wifi_altp[i], 65, "%s", np[i]); }
+        else { s_wifi_alt[i][0] = 0; s_wifi_altp[i][0] = 0; }
+    }
+}
 static void wifi_creds_save(void)
 {
     nvs_handle_t nvs;
     if (nvs_open("wifi", NVS_READWRITE, &nvs) != ESP_OK) return;
+    {   /* the network saved before goes down the list (up to WIFI_SAVED kept) */
+        char os[33] = "", op[65] = ""; size_t n = sizeof os;
+        if (nvs_get_str(nvs, "ssid", os, &n) != ESP_OK) os[0] = 0;
+        n = sizeof op; if (nvs_get_str(nvs, "pass", op, &n) != ESP_OK) op[0] = 0;
+        wifi_list_front(os, op);
+        wifi_alt_store(nvs);
+    }
     nvs_set_str(nvs, "ssid", s_wifi_ssid);
     nvs_set_str(nvs, "pass", s_wifi_pass);
     if (strcmp(s_upd_url, UPDATE_URL_DEFAULT)) nvs_set_str(nvs, "url", s_upd_url); else nvs_erase_key(nvs, "url");
@@ -18018,6 +18160,29 @@ static void emu_lend(void)
 /* R03: first preserve the normal path. Retry once with the idle
  * emulator's RAM only if the network failed to initialize/connect.
  * The surrounding net_ui_end() always returns the borrowed RAM. */
+/* (2027-01-02) the network in front was not found: try the other saved ones; the one that connects goes to the front */
+static esp_err_t wifi_try_saved(int timeout_ms, const char **why)
+{
+    if (!why || !*why || strcmp(*why, "NETWORK NOT FOUND")) return ESP_FAIL;
+    for (int i = 0; i < WIFI_SAVED - 1; i++) {
+        if (!s_wifi_alt[i][0]) continue;
+        wifi_off();
+        ESP_LOGI(TAG, "Wi-Fi: the first saved network is not in range - trying saved network %d", i + 2);
+        const char *r = NULL;
+        if (wifi_connect(s_wifi_alt[i], s_wifi_altp[i], timeout_ms, &r) == ESP_OK) {
+            char os[33], op[65]; snprintf(os, sizeof os, "%s", s_wifi_ssid); snprintf(op, sizeof op, "%s", s_wifi_pass);
+            snprintf(s_wifi_ssid, sizeof s_wifi_ssid, "%s", s_wifi_alt[i]); snprintf(s_wifi_pass, sizeof s_wifi_pass, "%s", s_wifi_altp[i]);
+            wifi_list_front(os, op);
+            nvs_handle_t nvs;
+            if (nvs_open("wifi", NVS_READWRITE, &nvs) == ESP_OK) {
+                nvs_set_str(nvs, "ssid", s_wifi_ssid); nvs_set_str(nvs, "pass", s_wifi_pass); wifi_alt_store(nvs); nvs_commit(nvs); nvs_close(nvs);
+            }
+            *why = NULL;
+            return ESP_OK;
+        }
+    }
+    return ESP_FAIL;
+}
 static esp_err_t r03_wifi_connect(const char *ssid,const char *pass,int timeout_ms,const char **why)
 {
     const char *reason = NULL;
@@ -18028,6 +18193,7 @@ static esp_err_t r03_wifi_connect(const char *ssid,const char *pass,int timeout_
         if (s_emu_lent) ESP_LOGI(TAG, "[R03] Internal RAM short: Wi-Fi uses the idle emulator RAM from the start");
     }
     esp_err_t err=wifi_connect(ssid,pass,timeout_ms,&reason);
+    if (err != ESP_OK && ssid == s_wifi_ssid) err = wifi_try_saved(timeout_ms, &reason);   /* (2027-01-02) another saved network in range? */
     if (err != ESP_OK && !s_emu_lent &&
         (!reason || (strcmp(reason,"WRONG PASSWORD?") && strcmp(reason,"NETWORK NOT FOUND")))) {
         ESP_LOGW(TAG,"[R03] Wi-Fi connection failed: %s (%s), internal %u largest %u",
@@ -18391,6 +18557,55 @@ static void phone_setup(const wifi_ap_t *aps, int n)
 }
 
 /* Choose a network: scan, list (strongest first), password. Tests the connection before keeping it. */
+/* (2027-01-02) forget saved network i (0 = the front one; the next one moves up) */
+static void wifi_forget(int i)
+{
+    if (i == 0) {
+        memset(s_wifi_pass, 0, sizeof s_wifi_pass);
+        snprintf(s_wifi_ssid, sizeof s_wifi_ssid, "%s", s_wifi_alt[0]); snprintf(s_wifi_pass, sizeof s_wifi_pass, "%s", s_wifi_altp[0]);
+        i = 1;
+    }
+    for (int k = i - 1; k < WIFI_SAVED - 2; k++) { memcpy(s_wifi_alt[k], s_wifi_alt[k + 1], 33); memcpy(s_wifi_altp[k], s_wifi_altp[k + 1], 65); }
+    s_wifi_alt[WIFI_SAVED - 2][0] = 0; memset(s_wifi_altp[WIFI_SAVED - 2], 0, 65);
+    nvs_handle_t h;
+    if (nvs_open("wifi", NVS_READWRITE, &h) == ESP_OK) {
+        if (s_wifi_ssid[0]) { nvs_set_str(h, "ssid", s_wifi_ssid); nvs_set_str(h, "pass", s_wifi_pass); }
+        else { nvs_erase_key(h, "ssid"); nvs_erase_key(h, "pass"); }
+        wifi_alt_store(h); nvs_commit(h); nvs_close(h);
+    }
+    ESP_LOGI(TAG, "Saved Wi-Fi forgotten");
+}
+static void wifi_setup(void);
+/* SETTINGS > WI-FI (2027-01-02): the saved networks (the first one is tried first; the others when it is not in range),
+ * choose one to forget it; ADD A NETWORK opens the list of networks around (or the phone setup). */
+static void wifi_menu(void)
+{
+    int sel = 0;
+    while (1) {
+        wifi_creds_load();
+        static EXT_RAM_BSS_ATTR char rows[WIFI_SAVED + 1][24];
+        const char *items[WIFI_SAVED + 1]; int n = 0, idx[WIFI_SAVED];
+        const char *nm[WIFI_SAVED] = { s_wifi_ssid };
+        for (int i = 0; i < WIFI_SAVED - 1; i++) nm[i + 1] = s_wifi_alt[i];
+        for (int i = 0; i < WIFI_SAVED; i++) if (nm[i] && nm[i][0]) {
+            if (strlen(nm[i]) > 16) snprintf(rows[n], sizeof rows[n], IC_WIFI " %.14s..", nm[i]); else snprintf(rows[n], sizeof rows[n], IC_WIFI " %s", nm[i]);
+            items[n] = rows[n]; idx[n++] = i;
+        }
+        const int add = n;
+        snprintf(rows[n], sizeof rows[n], IC_PLUS " ADD A NETWORK"); items[n] = rows[n]; n++;
+        s_list_sep = add ? add : -1;
+        const int r = run_list(IC_WIFI " WI-FI", items, n, sel);
+        s_list_sep = -1;
+        if (r < 0) return;
+        sel = r;
+        if (r == add) { if (add >= WIFI_SAVED) { tool_msg(IC_WIFI " WI-FI", "TAMANEST KEEPS 3 NETWORKS. FORGET ONE FIRST (CHOOSE IT ABOVE).", NULL); continue; }
+                        net_ui_begin(); wifi_setup(); net_ui_end(); continue; }
+        char msg[96]; snprintf(msg, sizeof msg, "FORGET %s AND ITS PASSWORD?", nm[idx[r]]);
+        tool_msg(IC_BIN " FORGET", msg, NULL);
+        const char *const ask[] = { IC_BIN " FORGET", IC_CANCEL " KEEP" };
+        if (run_list(IC_BIN " FORGET?", ask, 2, 1) == 0) wifi_forget(idx[r]);
+    }
+}
 static void wifi_setup(void)
 {
     const char *const S[1] = { "LOOKING FOR WI-FI..." };
@@ -18435,11 +18650,7 @@ static void wifi_setup(void)
         uint8_t d;
         while (!((d = keys_poll()) & 6)) vTaskDelay(pdMS_TO_TICKS(10));
         if (d & 2) {
-            memset(s_wifi_pass, 0, sizeof s_wifi_pass);
-            s_wifi_ssid[0] = 0;
-            nvs_handle_t h;
-            if (nvs_open("wifi", NVS_READWRITE, &h) == ESP_OK) { nvs_erase_key(h, "ssid"); nvs_erase_key(h, "pass"); nvs_commit(h); nvs_close(h); }
-            ESP_LOGI(TAG, "Saved Wi-Fi forgotten");
+            wifi_forget(0);
             const char *const D[1] = { "WI-FI FORGOTTEN." };
             update_screen(D, 1, "C:BACK");
             while (!(keys_poll() & 4)) vTaskDelay(pdMS_TO_TICKS(10));
@@ -19624,36 +19835,131 @@ static void game_list_menu(void)
         else { if (!s_rom_count) scan_roms(); fast_load_menu(); }
     }
 }
+/* (2027-01-02) SETTINGS BACKUP: after an install with erase (no settings saved yet) and a backup on the SD card, offer
+ * to put them back; TamaNest then restarts with them. Also from SETTINGS > SAVES (e.g. a card moved from another device). */
+static bool settings_restore_ask(bool boot)
+{
+    if (!settings_backup_exists(SETTINGS_BACKUP_PATH)) { if (!boot) tool_msg(IC_FOLDER " RESTORE", "NO SETTINGS BACKUP FOUND ON THE SD CARD (SAVES/SETTINGS.BAK).", NULL); return false; }
+    struct stat st; char when[40] = "";
+    if (stat(SETTINGS_BACKUP_PATH, &st) == 0) {
+        struct tm t; gmtime_r(&st.st_mtime, &t);
+        static const char *const MON[12] = { "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC" };
+        if (t.tm_year + 1900 >= 2025) snprintf(when, sizeof when, " FROM %s %d %d", MON[t.tm_mon], t.tm_mday, t.tm_year + 1900);
+    }
+    char msg[200];
+    snprintf(msg, sizeof msg, boot ? "THE SD CARD HAS A BACKUP OF TAMANEST'S SETTINGS%s. PUT THEM BACK? (SAVED WI-FI IS NOT IN IT.)"
+                                   : "PUT BACK THE SETTINGS SAVED ON THE SD CARD%s? THE SETTINGS YOU HAVE NOW ARE REPLACED. (SAVED WI-FI IS NOT IN IT.)", when);
+    tool_msg(IC_FOLDER " SETTINGS BACKUP", msg, NULL);
+    const char *const ask[] = { IC_PLAY " RESTORE", IC_CANCEL " NOT NOW" };
+    if (run_list(IC_FOLDER " RESTORE?", ask, 2, 0) != 0) return false;
+    const int n = settings_backup_restore(SETTINGS_BACKUP_PATH);
+    if (n < 0) { tool_msg(IC_FOLDER " RESTORE", "THE BACKUP COULD NOT BE READ.", NULL); return false; }
+    vlcd_clear(0); vlcd_title(IC_FOLDER " RESTORE");
+    vlcd_text_small_center(70, "SETTINGS RESTORED.", 2);
+    vlcd_text_small_center(82, "RESTARTING...", 2);
+    vlcd_present();
+    vTaskDelay(pdMS_TO_TICKS(1200));
+    esp_restart();
+    return true;
+}
+static void settings_restore_offer(void)
+{
+#if TL_AUTOTEST || TL_MENUSHOT
+    return;
+#endif
+    nvs_handle_t h;
+    if (nvs_open("settings", NVS_READONLY, &h) == ESP_OK) { nvs_close(h); return; }   /* settings there: nothing to do */
+    settings_restore_ask(true);
+}
+static const char *key_name(int k) { return k == 1 ? "A" : k == 4 ? "C" : "OFF"; }
+/* SETTINGS > CONTROLS (2027-01-02): BUTTONS (which way the keys face), QUICK MENU KEY (A or C held 2 s) and QUICK QUIT
+ * (A, C or OFF: tapped, then held 2 s = save and back to the game list). */
+static void controls_menu(void)
+{
+    int sel = 0;
+    while (1) {
+        char bu[24], qm[24], qq[24];
+        list_item(bu, sizeof bu, IC_ORIENT " BUTTONS", ORIENT_NAME[s_flip]);
+        list_item(qm, sizeof qm, IC_QUICK " QUICK MENU", key_name(s_menu_key));
+        list_item(qq, sizeof qq, IC_QUIT " QUICK QUIT", key_name(s_quit_key));
+        const char *const items[] = { bu, qm, qq };
+        const int r = run_list(IC_ORIENT " CONTROLS", items, 3, sel);
+        if (r < 0) return;
+        sel = r;
+        if (r == 0) flip_toggle();
+        else if (r == 1) {
+            s_menu_key = s_menu_key == 4 ? 1 : 4; save_flag("qmkey", s_menu_key);
+            tool_msg(IC_QUICK " QUICK MENU", s_menu_key == 1 ? "IN A GAME, HOLD A FOR 2 SECONDS TO OPEN THE QUICK MENU. C GOES BACK TO THE GAME FROM THE MENU."
+                                                             : "IN A GAME, HOLD C FOR 2 SECONDS TO OPEN THE QUICK MENU.", NULL);
+        } else {
+            s_quit_key = s_quit_key == 4 ? 1 : s_quit_key == 1 ? 0 : 4; save_flag("qquit", s_quit_key);
+            tool_msg(IC_QUIT " QUICK QUIT", s_quit_key ? (s_quit_key == 1 ? "IN A GAME, TAP A, THEN HOLD A FOR 2 SECONDS: THE GAME IS SAVED AND YOU ARE BACK IN THE GAME LIST."
+                                                                          : "IN A GAME, TAP C, THEN HOLD C FOR 2 SECONDS: THE GAME IS SAVED AND YOU ARE BACK IN THE GAME LIST.")
+                                                       : "QUICK QUIT IS OFF. TO LEAVE A GAME, USE SAVE & QUIT IN THE QUICK MENU.", NULL);
+        }
+    }
+}
+/* SETTINGS > SAVES (2027-01-02): BACKUPS (daily copies of each save kept: 7 DAYS, 30 DAYS, LAST ONLY or ALL - Discord:
+ * a folder full of backups slows things down) and RESTORE SETTINGS (from the SD card's settings backup). */
+static void saves_menu(void)
+{
+    int sel = 0;
+    while (1) {
+        char bk[24], v[12];
+        if (s_backup_keep <= 0) snprintf(v, sizeof v, "ALL"); else if (s_backup_keep == 1) snprintf(v, sizeof v, "LAST ONLY"); else snprintf(v, sizeof v, "%d DAYS", s_backup_keep);
+        list_item(bk, sizeof bk, IC_EXPORT " BACKUPS", v);
+        const char *const items[] = { bk, IC_FOLDER " RESTORE SETTINGS" };
+        const int r = run_list(IC_EXPORT " SAVES", items, 2, sel);
+        if (r < 0) return;
+        sel = r;
+        if (r == 0) {
+            s_backup_keep = s_backup_keep == 7 ? 30 : s_backup_keep == 30 ? 1 : s_backup_keep == 1 ? 0 : 7;
+            save_flag("bkkeep", s_backup_keep);
+            tool_msg(IC_EXPORT " BACKUPS", s_backup_keep == 0 ? "A COPY OF EACH SAVE IS KEPT EVERY DAY IN SAVES/BACKUPS, AND NONE ARE DELETED."
+                                          : s_backup_keep == 1 ? "ONLY THE NEWEST DAILY COPY OF EACH SAVE IS KEPT IN SAVES/BACKUPS."
+                                          : s_backup_keep == 30 ? "A COPY OF EACH SAVE IS KEPT EVERY DAY IN SAVES/BACKUPS, FOR 30 DAYS."
+                                          : "A COPY OF EACH SAVE IS KEPT EVERY DAY IN SAVES/BACKUPS, FOR 7 DAYS.", NULL);
+        } else settings_restore_ask(false);
+    }
+}
 static void settings_menu(void)
 {
     int sel = 0;
     while (1) {
-        char b[24], so[24], sc[24], ex[24], dt[24], ro[24], v[12];
+        char b[24], so[24], sc[24], ex[24], dt[24], v[12];
         snprintf(v, sizeof v, "%d%%", s_brightness); list_item(b, sizeof b, IC_SUN " BRIGHTNESS", v);
         if (s_sound) snprintf(v, sizeof v, "%d%%", s_sound); else snprintf(v, sizeof v, "OFF");
         list_item(so, sizeof so, IC_SOUND " SOUND", v);
         list_item(sc, sizeof sc, IC_SCREEN " PICTURE", ">");
         list_item(ex, sizeof ex, IC_AUDIO " TONE", AUDIO_NAME[s_def_audio]);   /* (2026-12-31: every game's default) */
-        (void)ro;
         list_item(dt, sizeof dt, IC_CLOCK " DATE/TIME", ">");
-        char mn[24], bu[24], gl[24];
+        char mn[24], co[24], ez[24], wf[24], gl[24], sv[24];
         list_item(mn, sizeof mn, IC_MENUBAR " MENUS", ">");
-        list_item(bu, sizeof bu, IC_ORIENT " BUTTONS", ORIENT_NAME[s_flip]);
+        list_item(co, sizeof co, IC_ORIENT " CONTROLS", ">");
+        list_item(ez, sizeof ez, IC_TOOLS " EZTOOLS", s_ez_on ? "ON" : "OFF");
+        list_item(wf, sizeof wf, IC_WIFI " WI-FI", ">");
         list_item(gl, sizeof gl, IC_FOLDER " ROMS", ">");
-        /* regrouped 2026-12-21 (owner): game picture, TamaNest's menus, buttons, time, the game lists, updates */
-        const char *const items[] = { b, so, ex, sc, mn, bu, dt, gl, IC_UPDATE " UPDATE" };
+        list_item(sv, sizeof sv, IC_EXPORT " SAVES", ">");
+        /* regrouped 2026-12-21 (owner), 2027-01-02: CONTROLS (buttons, quick menu key, quick quit), EZTOOLS, WI-FI, SAVES */
+        const char *const items[] = { b, so, ex, sc, mn, co, ez, dt, wf, gl, sv, IC_UPDATE " UPDATE" };
         int r = run_list("\x01 SETTINGS",items,sizeof items/sizeof items[0],sel);
-        if (r < 0) return;
+        if (r < 0) { settings_backup_write(SETTINGS_BACKUP_PATH); return; }   /* (2027-01-02) the SD copy follows */
         sel = r;
         if (r == 0) brightness_edit();               /* level editor: A lower, B higher */
         else if (r == 1) sound_edit();
         else if (r == 2) audio_default_pick();
         else if (r == 3) screen_menu(false);
         else if (r == 4) menus_menu();
-        else if (r == 5) flip_toggle();
-        else if (r == 6) datetime_menu();
-        else if (r == 7) game_list_menu();
-        else if (r == 8) update_menu();
+        else if (r == 5) controls_menu();
+        else if (r == 6) {
+            s_ez_on = !s_ez_on; save_flag("eztools", s_ez_on);
+            tool_msg(IC_TOOLS " EZTOOLS", s_ez_on ? "EZTOOLS ARE IN EVERY GAME'S QUICK MENU." : "EZTOOLS ARE HIDDEN IN EVERY GAME. TURN THEM ON HERE AGAIN WHENEVER YOU LIKE.", NULL);
+        }
+        else if (r == 7) datetime_menu();
+        else if (r == 8) wifi_menu();
+        else if (r == 9) game_list_menu();
+        else if (r == 10) saves_menu();
+        else if (r == 11) update_menu();
     }
 }
 
@@ -19672,9 +19978,11 @@ static void settings_menu(void)
 static void digivice_session(const char *filename) { (void)filename; }   /* (2026-12-31) release builds: no Digivice emulator */
 #endif
 
+static void settings_restore_offer(void);
 static void ui_task(void *arg)
 {
     keys_init();
+    settings_restore_offer();                      /* (2027-01-02) after an install that erased the settings: from the SD card */
     brightness_load_apply();
 #if TL_MENUSHOT
     s_brightness = 40; s_sound = 50;                 /* README screenshots: the same values as the older pictures */

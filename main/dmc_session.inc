@@ -1291,6 +1291,27 @@ static bool dc_ezgrow(Dmc *d)                      /* (2026-12-30: EZGROW - the 
     tool_msg(IC_GROW " EZGROW", "THE GAME WAS BUSY. NOTHING WAS CHANGED.", NULL);
     return false;
 }
+/* GAME INFO (2027-01-02): name, file, care mistakes, hunger and strength (as its status screen, out of 4), age and the
+ * minutes to its next evolution (read once while the game is paused: the countdown only moves once a minute) */
+static void dc_game_info(Dmc *d)
+{
+    InfoRows *r = &s_info;
+    info_head(r);
+    if (dc_pause(false)) {
+        const DmcMeters m = dmc_meters(d);
+        const int32_t cm = dmc_mistakes(d), left = dmc_grow_minutes(d);
+        dc_set(DC_RUN);
+        if (m.valid) {
+            if (cm >= 0) info_add(r, "CARE MISTAKES", "%ld", (long)cm);
+            info_add(r, "HUNGER", "%d OF 4", m.food);
+            info_add(r, "STRENGTH", "%d OF 4", m.strength);
+            char t[24]; if (left < 0) snprintf(t, sizeof t, "NONE WAITING"); else info_minutes(t, sizeof t, left);
+            info_add(r, "NEXT EVOLUTION", "%s", t);
+            r->note = "MISTAKES: THIS GROWTH STAGE";
+        }
+    }
+    while (!info_draw_wait(r)) { }
+}
 static bool dc_eztools(Dmc *d)
 {
     int sel = 0;
@@ -1341,18 +1362,25 @@ static bool dc_menu(Dmc *d, const char *save)
         list_item(game, sizeof game, IC_EXTRAS " GAME", ">");
         char ezt[24]; list_item(ezt, sizeof ezt, IC_TOOLS " EZTOOLS", ">");
         char gl[24]; list_item(gl, sizeof gl, IC_CHILD " GIF LENGTH", s_gif_sec == 3 ? "3S" : s_gif_sec == 10 ? "10S" : "5S");
-        const char *items[] = { light, volume, pic, shell, game, IC_CDIGI " DIGIMON BANK", ezt, dc_sb_possible() ? IC_CAMERA " SCREENSHOT" : IC_CAMERA " SCREENSHOT IN 3S",
-            dc_sb_possible() ? gl : IC_CAMERA " RECORD GIF",   /* (2026-12-28: as the other games) */
-            IC_QUIT " SAVE & QUIT",
-            off_armed ? IC_POWER " SAVE+OFF: B AGAIN" : IC_POWER " SAVE & POWER OFF",
-            restart_armed ? IC_RESTART " RESTART: B AGAIN" : IC_RESTART " RESTART ROM",
-            export_armed ? IC_EXPORT " EXPORT: B AGAIN" : IC_EXPORT " EXPORT SAVE" };
-        enum { D_LIGHT, D_SOUND, D_PIC, D_SHELL, D_GAME, D_BANK, D_GROW, D_SHOT, D_GIF, D_QUIT, D_OFF, D_RESTART, D_EXPORT };
-        s_list_sep = D_QUIT;
-        int r = run_list(IC_QUICK " QUICK MENU", items, sizeof items / sizeof items[0], sel);
+        enum { D_LIGHT, D_SOUND, D_PIC, D_SHELL, D_GAME, D_BANK, D_GROW, D_INFO, D_SHOT, D_GIF, D_QUIT, D_OFF, D_RESTART, D_EXPORT };
+        const char *items[16]; int ids[16], n = 0;   /* (2027-01-02: GAME INFO added; EZTOOLS can be switched off in SETTINGS) */
+        items[n] = light; ids[n++] = D_LIGHT; items[n] = volume; ids[n++] = D_SOUND; items[n] = pic; ids[n++] = D_PIC;
+        items[n] = shell; ids[n++] = D_SHELL; items[n] = game; ids[n++] = D_GAME; items[n] = IC_CDIGI " DIGIMON BANK"; ids[n++] = D_BANK;
+        if (s_ez_on) { items[n] = ezt; ids[n++] = D_GROW; }
+        items[n] = IC_ABOUT " GAME INFO"; ids[n++] = D_INFO;
+        items[n] = dc_sb_possible() ? IC_CAMERA " SCREENSHOT" : IC_CAMERA " SCREENSHOT IN 3S"; ids[n++] = D_SHOT;
+        items[n] = dc_sb_possible() ? gl : IC_CAMERA " RECORD GIF"; ids[n++] = D_GIF;   /* (2026-12-28: as the other games) */
+        const int quit_at = n;
+        items[n] = IC_QUIT " SAVE & QUIT"; ids[n++] = D_QUIT;
+        items[n] = off_armed ? IC_POWER " SAVE+OFF: B AGAIN" : IC_POWER " SAVE & POWER OFF"; ids[n++] = D_OFF;
+        items[n] = restart_armed ? IC_RESTART " RESTART: B AGAIN" : IC_RESTART " RESTART ROM"; ids[n++] = D_RESTART;
+        items[n] = export_armed ? IC_EXPORT " EXPORT: B AGAIN" : IC_EXPORT " EXPORT SAVE"; ids[n++] = D_EXPORT;
+        s_list_sep = quit_at;
+        int ri = run_list(IC_QUICK " QUICK MENU", items, n, sel);
         s_list_sep = -1;
-        if (r < 0) return false;                   /* C: back to the game */
-        sel = r;
+        if (ri < 0) return false;                   /* C: back to the game */
+        sel = ri;
+        const int r = ids[ri];
         if (r != D_OFF) off_armed = false;
         if (r != D_RESTART) restart_armed = false;
         if (r != D_EXPORT) export_armed = false;
@@ -1389,6 +1417,7 @@ static bool dc_menu(Dmc *d, const char *save)
             return false;
         }
         else if (r == D_GROW) { if (dc_eztools(d)) return false; }   /* (EZTOOLS: EZCARE, EZMISTAKE, EZGROW) */
+        else if (r == D_INFO) dc_game_info(d);
         else if (r == D_SHOT) {
             if (dc_sb_possible()) { if (!dc_sb_on) touch_enable(true); dc_sb_on = true; s_shotbar_state = 0; dc_sb_until = 0; return false; }   /* (drawn with the border) */
             s_shot_show = 0; s_shot_at = esp_timer_get_time() + 3000000; return false;
@@ -1511,7 +1540,7 @@ static void dmc_session(const char *filename)
     pm_hold(s_pm_ui,false);                        /* (2026-12-22) only what is busy runs at full speed, as in game_loop */
     int64_t display_at=esp_timer_get_time();
     bool quit = false, force = true;
-    DcHostKeys host={0};
+    DcHostKeys host={.k=s_menu_key}, hostq={.k=s_quit_key};   /* (2027-01-02: the quick menu key; the QUICK QUIT key when it is another) */
     PlusInput online_touch={0};
     int64_t low = 0, autosave = esp_timer_get_time() + 60000000;
     while (!quit && dc_state() != DC_FAULT) {
@@ -1519,7 +1548,7 @@ static void dmc_session(const char *filename)
         int64_t now = esp_timer_get_time();
         {   /* (2026-12-22, owner: waking took up to three presses) a napping worker could miss a short press
              * completely: tell it at once */
-            const uint8_t m = dc_game_keys(&host,nest_input(now),now)   /* (Rurounik PIX13: a key that woke the board from a timed nap) */ | (now < dc_wake_until ? 1 : 0);
+            const uint8_t m = (s_quit_key && s_quit_key != s_menu_key ? dc_game_keys(&hostq,dc_game_keys(&host,nest_input(now),now),now) : dc_game_keys(&host,nest_input(now),now))   /* (Rurounik PIX13: a key that woke the board from a timed nap) */ | (now < dc_wake_until ? 1 : 0);
             if (m != s_btn_mask && s_emu_task_h) { s_btn_mask = m; xTaskNotifyGive(s_emu_task_h); }
             else s_btn_mask = m;
         }
@@ -1576,7 +1605,7 @@ static void dmc_session(const char *filename)
         if((tap || shortcut) && dc_net_open(d)){
             online_touch.a=0;
             force=true;
-            host=(DcHostKeys){0};
+            host=(DcHostKeys){.k=s_menu_key}; hostq=(DcHostKeys){.k=s_quit_key};
             display_at=esp_timer_get_time();
             continue;
         }
@@ -1586,6 +1615,7 @@ static void dmc_session(const char *filename)
             if (now - low >= 15000000) s_low_exit = true;
         } else low = 0;
         bool menu = host.held && !host.combo && now - host.start >= MENU_HOLD_MS*1000LL;
+        const bool qheld = s_quit_key && s_quit_key != s_menu_key && hostq.held && !hostq.combo && hostq.second && now - hostq.start >= MENU_HOLD_MS*1000LL;
         bool at_quit = false;
 #if (TL_AUTOTEST == 6 || TL_AUTOTEST == 10) && !defined(TL_TOUR_GROW)
         { static int64_t t0; static bool smp; if (!t0) { t0 = now; smp = false; }
@@ -1613,7 +1643,7 @@ static void dmc_session(const char *filename)
             if (now - t0 > 150000000) { t0 = 0; at_quit = true; }
         }
 #endif
-        const bool quit_hold = (menu && host.second) || at_quit;   /* (owner 2026-12-22) C tap, then C held = save and quit, as the other games */
+        const bool quit_hold = (menu && host.second && s_quit_key == s_menu_key) || qheld || at_quit;   /* (owner 2026-12-22) C tap, then C held = save and quit, as the other games */
         if (menu && !quit_hold) {                  /* (owner 2026-12-22) the quick menu does not pause the game, as the other games */
             s_btn_mask = 0;
             s_vlcd_direct = true;
@@ -1627,7 +1657,7 @@ static void dmc_session(const char *filename)
             s_vlcd_direct = false;
             display_at = esp_timer_get_time();
             dc_sent = dc_blit_peak = 0;
-            force = true; host = (DcHostKeys){0};
+            force = true; host=(DcHostKeys){.k=s_menu_key}; hostq=(DcHostKeys){.k=s_quit_key};
             if (quit) { if (dc_state() != DC_FAULT) dc_set(DC_END); break; }
             xSemaphoreTake(s_ready_mtx, portMAX_DELAY);
             const bool dark = !dc_light;
@@ -1659,7 +1689,7 @@ static void dmc_session(const char *filename)
                 s_vlcd_direct=false;
                 display_at=esp_timer_get_time();
                 dc_sent=dc_blit_peak=0;
-                force = true; host=(DcHostKeys){0};
+                force = true; host=(DcHostKeys){.k=s_menu_key}; hostq=(DcHostKeys){.k=s_quit_key};
                 if (!quit) {
                     // Publish a complete redraw while the worker is paused.
                     // A static clock or menu may not write again for seconds.
