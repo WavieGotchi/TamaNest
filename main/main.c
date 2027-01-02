@@ -22250,6 +22250,7 @@ static int st_dlc_walk(const DlcDevice *d, const char *dir, int depth, int *budg
         uint8_t *p; size_t len; const char *why;
         if (dlc_extract2(path, &p, &len, &why, false)) continue;
         int kind = -1; const char *label = NULL; dlc_route(d, p, len, &kind, &label);
+        if (kind == 10 && len > 0x48 && memcmp(p + 0x34, "idn_rec", 7)) kind = -2;   /* (recipes only: not the VDP+ files in that store) */
         free(p);
         for (int k = 0; k < s_st_dlc_n; k++) if (kind == s_st_dlc_kind[k] && !s_st_dlc_path[k][0]) snprintf(s_st_dlc_path[k], 192, "%s", path);
     }
@@ -22381,6 +22382,16 @@ static void selftest24(void)
         STR(true, "classic picture choices found: %d icons, %d backgrounds", ni, nb);
     }
     int i = st_find_model(M_PS, true);
+#ifdef TL_ST24_PS
+    if (i >= 0) {                                   /* (P's only: the recipe and the screen timeout) */
+        static char f[64]; snprintf(f, sizeof f, "%s", s_rom_file[i]);
+        s_st_dlc_dir = "/sdcard/dlc/PS"; s_st_dlc_n = 1; s_st_dlc_kind[0] = 10; s_st_dlc_names[0] = "P's recipe";
+        st_start(f, st_dlc_hook);
+        st_start(f, st_wake_hook);
+    }
+    ESP_LOGW(TAG, "SELFTEST end: %d checks, %d failed", s_st_n, s_st_fails);
+    return;
+#endif
     if (i < 0) STR(false, "P's: no P's game with a save");
     else {
         static char f[64]; snprintf(f, sizeof f, "%s", s_rom_file[i]);
