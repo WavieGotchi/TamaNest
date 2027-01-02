@@ -11291,32 +11291,36 @@ static void vlcd_clock(void)
 
 /* Menu title (owner 2026-11-22, option T2): mid-shade band from under the top bar down to the line, dark text. */
 static const char *s_title_right;                 /* small text at the right end of the title band (UPDATE: version) */
-/* (owner 2027-01-02) the pride flag, the trans flag and the flag of Palestine at the right of the UPDATE screens' title
- * band (where the list shows the version number): 30x20 panel pixels each, drawn at the panel's resolution with a thin
- * frame in the menu's ink */
+/* (owner 2027-01-02) the Progress Pride flag, the trans flag and the flag of Palestine at the right of the UPDATE
+ * screens' title band (where the list shows the version number). Drawn in menu pixels (18x14 each, a frame in the
+ * menu's ink round 16x12), 3x3 panel pixels per pixel like the rest of the menu, through its grid. */
 static void title_flags(void)
 {
-    enum { FW = 30, FH = 20 };
+    enum { FW = 18, FH = 14, IW = FW - 2, IH = FH - 2 };
     EXT_RAM_BSS_ATTR static uint16_t fl[3][FW * FH];
     static const uint32_t PRIDE[6] = { 0xE40303, 0xFF8C00, 0xFFED00, 0x008026, 0x004DFF, 0x750787 };
+    static const uint32_t CHEV[5] = { 0xFFFFFF, 0xF5A9B8, 0x5BCEFA, 0x784F17, 0x000000 };   /* the chevron, inside out */
+    static const uint8_t TRANS_ROW[IH] = { 0, 0, 1, 1, 1, 2, 2, 3, 3, 3, 4, 4 };            /* 2, 3, 2, 3, 2 rows */
     static const uint32_t TRANS[5] = { 0x5BCEFA, 0xF5A9B8, 0xFFFFFF, 0xF5A9B8, 0x5BCEFA };
     #define C565(c) RGB565(((c) >> 16) & 255, ((c) >> 8) & 255, (c) & 255)
     const uint16_t frame = PAL[2];
     for (int y = 0; y < FH; y++)
         for (int x = 0; x < FW; x++) {
-            const bool edge = x == 0 || y == 0 || x == FW - 1 || y == FH - 1;
-            fl[0][y * FW + x] = edge ? frame : C565(PRIDE[y * 6 / FH]);
-            fl[1][y * FW + x] = edge ? frame : C565(TRANS[y * 5 / FH]);
-            uint32_t p = y * 3 < FH ? 0x000000 : y * 3 < FH * 2 ? 0xFFFFFF : 0x007A3D;
-            const int dy = y * 2 + 1 - FH, tri = (FW / 3) * (FH - (dy < 0 ? -dy : dy)) / FH;   /* red triangle from the hoist, 1/3 long */
-            if (x * 2 < tri * 2) p = 0xCE1126;
-            fl[2][y * FW + x] = edge ? frame : C565(p);
+            const int i = y * FW + x;
+            if (x == 0 || y == 0 || x == FW - 1 || y == FH - 1) { fl[0][i] = fl[1][i] = fl[2][i] = frame; continue; }
+            const int ix = x - 1, iy = y - 1;
+            const int dy2 = iy * 2 + 1 - IH, ady2 = dy2 < 0 ? -dy2 : dy2;   /* twice the distance from the middle row */
+            const int v2 = ix * 2 + ady2;                                  /* twice (x + distance): the chevron bands */
+            const int band = v2 < 6 ? 0 : 1 + (v2 - 6) / 3;                  /* white, pink, blue, brown, black */
+            fl[0][i] = band <= 4 ? C565(CHEV[band]) : C565(PRIDE[iy / 2]);
+            fl[1][i] = C565(TRANS[TRANS_ROW[iy]]);
+            uint32_t p = iy < 4 ? 0x000000 : iy < 8 ? 0xFFFFFF : 0x007A3D;
+            if (ix * 2 * 3 * IH < IW * (IH - ady2) * 2) p = 0xCE1126;          /* red triangle from the hoist, 1/3 long */
+            fl[2][i] = C565(p);
         }
     #undef C565
-    const bool own = s_ovpic_own; s_ovpic_own = true;   /* (one panel pixel each: no menu grid through them) */
-    const int y = (16 + TITLE_Y + 10) * 3 / 2 - FH / 2, x0 = (VL - 4) * 3 - 3 * FW - 2 * 6;
-    for (int k = 0; k < 3; k++) ovpic_add(fl[k], FW, FH, x0 + k * (FW + 6), y, FW, FH);
-    s_ovpic_own = own;
+    const int y = 17, x0 = VL - 4 - 3 * FW - 2 * 3;   /* (menu pixels; band rows 16..31, the rule at 32) */
+    for (int k = 0; k < 3; k++) ovpic_add(fl[k], FW, FH, (x0 + k * (FW + 3)) * 3, y * 3, FW * 3, FH * 3);
 }
 static void vlcd_title(const char *title)
 {
