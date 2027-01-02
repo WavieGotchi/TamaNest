@@ -139,8 +139,8 @@ saves/         TamaNest saves (one per game, plus safety copies;
 dlc/           DLC files, one folder per game: ID, IDL, PS, 4U, 4UPLUS, ON (also locations), TAMAGO (figures)
 exports/       exported saves (quick menu > EXPORT SAVE)
 screenshots/   screenshots (quick menu > SCREENSHOT; see them in the main menu's SCREENSHOTS)
-skins/         your own pictures for a game's shell and classic screens (see Skins below);
-               skins/CUSTOM SHELLS/ holds shell pictures, a folder for each game list (see Custom shells below)
+skins/         your own pictures: CUSTOM SHELLS/, CUSTOM ICONS/ and CUSTOM BACKGROUNDS/, a folder for each game
+               list in each (see Custom shells and Skins below)
 update/        put tamanest.bin here to update without a computer
 ```
 
@@ -209,23 +209,25 @@ their own colours, so DARK MODE does not change them (make a dark one instead).
 
 ### Skins
 
-You can give a game your own pictures. Make a folder in `skins/` named like the ROM file (without `.bin`), like the
-game in TamaNest's list, or like its `roms/` folder for every ROM of that toy, for example `skins/P1/`,
-`skins/DIGIMON V1/` or `skins/PS/`, and put any of these in it (PNG or BMP, any size, they are scaled to fit):
+Classic toys can also have their own icons and the picture behind their LCD dots. They work like custom shells: put
+the pictures (PNG or BMP) in `skins/CUSTOM ICONS/` or `skins/CUSTOM BACKGROUNDS/`, in the folder for the game list
+(`CLASSIC TMGC`, `CLASSIC DIGIMON`, `CLASSIC OTHER`, or one you make), and choose them per game in the quick menu >
+SHELL > CUSTOM ICONS and CUSTOM BACKGROUND (NONE takes a picture away). Any game may use any picture.
 
-- `shell.png` - the border around the game (480x480 fits exactly; the middle is hidden under the game). Transparent
-  parts show the game's normal shell colour. It is used while SHELL COLOURS is set to PICTURE (the first choice).
-- `screen.png` - classic toys only (not the Pokémon mini): the picture behind the LCD dots (128x128 fits exactly).
-- `icons.png` - classic toys with 8 icons (not the Mini, D-Tector, D-Power, Friends, Tama-Go or Pokémon mini): the 8 icons,
-  either one row of 8 (128x16) or two rows of 4 (64x32), in the toy's order. Connection V3 and Uratama have 10 icons:
-  one row of 10 or two rows of 5 (160x64 fits well). Dark pixels make the icon; light or transparent pixels are left
-  out.
-- `buttons.png` - Tamagotchi Yasashii only: its six buttons as a grid of 3 columns and 4 rows (192x256 fits
+- Backgrounds: the picture behind the LCD dots (480x480 fits exactly; 128x128 works too), not for the Pokémon mini.
+  Transparent parts show the shell.
+- Icons: classic toys with 8 icons, either one row of 8 (128x16) or two rows of 4 (64x32), in the toy's order.
+  Connection V3, Uratama, Tama-Go and Friends have 10 icons: one row of 10 or two rows of 5 (160x64 fits well), or
+  (Tama-Go, Friends) a square picture of the whole screen with each icon where it shows. Dark pixels make the icon;
+  light or transparent pixels are left out.
+- Tamagotchi Yasashii: its CUSTOM ICONS picture is its six buttons, as a grid of 3 columns and 4 rows (192x256 fits
   exactly): top buttons (food, smile, heart) unlit, then lit, then bottom buttons (bath, light, scale) unlit, then lit.
   Transparent parts show the shell.
 
-For a classic toy with a skin, quick menu > SHELL has SKIN SHELL, SKIN SCREEN and SKIN ICONS, so each game can use
-only the parts of its skin you want (for example the screen picture with a custom shell, or the plain look).
+Skins made the old way (a folder in `skins/` named after the game, with `shell.png`, `screen.png`, `icons.png` or
+`buttons.png` in it) are moved automatically: `skins/DIGIMON V1/icons.png` becomes
+`CUSTOM ICONS/CLASSIC DIGIMON/DIGIMON V1 ICONS.png`, `screen.png` becomes `... BACKGROUND.png` in CUSTOM BACKGROUNDS,
+and `shell.png` goes into CUSTOM SHELLS. The games that used them keep them as their choices.
 
 TamaNest doesn't come with any skins. Only use pictures you made yourself or have permission to use.
 

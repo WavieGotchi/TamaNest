@@ -386,18 +386,26 @@ document.addEventListener('keydown',function(e){if(!$('view').classList.contains
  if(e.key=='ArrowLeft')view(SV>0?SV-1:SH.length-1);if(e.key=='ArrowRight')view(SV<SH.length-1?SV+1:0)});
 
 /* ---- SHELLS (skins/CUSTOM SHELLS/<list>/, 480x480 PNG or BMP) ---- */
-var SR='/skins/CUSTOM SHELLS',SL={},SLISTS=LISTS.slice();
+/* (2027-01-02) the same for the classic toys' CUSTOM ICONS and CUSTOM BACKGROUNDS (SK 1 / 2; the classic lists) */
+var SK=0,SROOTS=['/skins/CUSTOM SHELLS','/skins/CUSTOM ICONS','/skins/CUSTOM BACKGROUNDS'],SW=['shell','icon picture','background'],
+ SMENU=['CUSTOM SHELLS','CUSTOM ICONS','CUSTOM BACKGROUND'],SR=SROOTS[0],SL={},SLISTS=LISTS.slice();
+function SN(n){return n==1?SW[SK]:SW[SK]+'s'}
 /* (2026-12-31, Discord: "any folder name") the lists = the menus' folders, then any folder the player made in CUSTOM SHELLS
  * (the device's CUSTOM SHELLS picker shows those too) */
-function tShells(){list(SR).then(function(t){var own=t.items.filter(function(x){return x.d&&ok(x.n)&&x.n.charAt(0)!="_"&&x.n.length<48&&!LISTS.some(function(L){return L.toLowerCase()==x.n.toLowerCase()})})
-  .map(function(x){return x.n}).sort(function(a,b){return a.toLowerCase()<b.toLowerCase()?-1:1});SLISTS=LISTS.concat(own);
- return Promise.all(SLISTS.map(function(L){return list(SR+'/'+L)}))}).then(function(r){
- var h='<p class=hint>Pictures for the border round the game (quick menu > SHELL > CUSTOM SHELLS). Each list is for one menu\'s games. '
-  +'Uploads are turned into 480 x 480 PNG pictures here, so any picture works (PNG, JPG, WebP...). You can also drop pictures on a list. '
-  +'Your own lists show in every game\'s CUSTOM SHELLS menu.</p><p><button class=lite data-h=newl>NEW LIST</button></p>';
+function tShells(){SR=SROOTS[SK];var base=SK?LISTS.slice(2):LISTS;
+ list(SR).catch(function(){return{items:[]}}).then(function(t){var own=t.items.filter(function(x){return x.d&&ok(x.n)&&x.n.charAt(0)!="_"&&x.n.length<48&&!base.some(function(L){return L.toLowerCase()==x.n.toLowerCase()})})
+  .map(function(x){return x.n}).sort(function(a,b){return a.toLowerCase()<b.toLowerCase()?-1:1});SLISTS=base.concat(own);
+ return Promise.all(SLISTS.map(function(L){return list(SR+'/'+L).catch(function(){return{items:[]}})}))}).then(function(r){
+ var h='<p>'+['SHELLS','ICONS','BACKGROUNDS'].map(function(w,k){return'<button class='+(k==SK?'':'lite ')+'data-h=kind data-k='+k+'>'+w+'</button>'}).join(' ')+'</p>'
+  +'<p class=hint>'+['Pictures for the border round the game (quick menu > SHELL > CUSTOM SHELLS). Each list is for one menu\'s games. '
+  +'Uploads are turned into 480 x 480 PNG pictures here, so any picture works (PNG, JPG, WebP...).',
+  'Icons for the classic toys (quick menu > SHELL > CUSTOM ICONS): one row of all the icons, two rows, or (Tama-Go, Friends) the whole screen '
+  +'with each icon where it shows; dark pixels make the icon. Yasashii: its six buttons. Uploads are turned into PNG pictures at their own size.',
+  'Pictures behind a classic toy\'s LCD dots (quick menu > SHELL > CUSTOM BACKGROUND). Uploads are turned into 480 x 480 PNG pictures here.'][SK]
+  +' You can also drop pictures on a list. Your own lists show in every game\'s '+SMENU[SK]+' menu.</p><p><button class=lite data-h=newl>NEW LIST</button></p>';
  SLISTS.forEach(function(L,k){var it=r[k].items.filter(function(x){return!x.d&&/\.(png|bmp)$/i.test(x.n)}).sort(function(a,b){return a.n.toLowerCase()<b.n.toLowerCase()?-1:1});
   SL[L]=it;h+='<div data-dl='+k+'><div class=band>'+E(L)+'<span class=r><button class=lite data-h=up data-l='+k+'>UPLOAD</button></span></div><div class=box>';
-  if(!it.length)h+='<p class=empty>No shells in this list yet.</p>';
+  if(!it.length)h+='<p class=empty>No '+SN(2)+' in this list yet.</p>';
   else{h+='<div class=grid>';it.forEach(function(x,i){h+='<div class=tile style="cursor:default"><div class=im><img id=sh'+k+'_'+i+' alt=""></div>'
    +'<label class=cap><input type=checkbox data-sc="'+k+'_'+i+'"><span>'+E(stem(x.n))+'</span></label><div class=sa><button class=lite data-h=mv data-l='+k+' data-i='+i+'>MOVE</button>'
    +'<button class=lite data-h=ren data-l='+k+' data-i='+i+'>RENAME</button><button class=del data-h=del data-l='+k+' data-i='+i+'>DELETE</button></div></div>'});h+='</div>'}
@@ -410,34 +418,38 @@ function shellSel(){var s=shellChecked(),b=$('shsel');b.hidden=!s.length;
  document.querySelectorAll('input[data-sc]').forEach(function(c){c.closest('.tile').classList.toggle('on',c.checked)});
  b.innerHTML='<span>'+s.length+' SELECTED</span><button data-h=smv>MOVE</button><button class=del data-h=sdel>DELETE</button><button class=lite data-h=sclr>CLEAR</button>'}
 function shellClick(e){if(e.target.matches('input[data-sc]'))return shellSel();var t=e.target.closest('[data-h]');if(!t)return;var L=SLISTS[+t.dataset.l],x=SL[L]&&SL[L][+t.dataset.i],a=t.dataset.h,f=x?SR+'/'+L+'/'+x.n:'';
- var NOTE='\n\nGames that use this shell will need it chosen again.';
- if(a=='newl')return askName('A new list of shells, for example CHRISTMAS or CUTE. It shows in every game\'s CUSTOM SHELLS menu.','','NEW LIST').then(function(m){if(!m)return;
+ var NOTE='\n\nGames that use this '+SN(1)+' will need it chosen again.';
+ if(a=='kind'){SK=+t.dataset.k;return tShells()}
+ if(a=='newl')return askName('A new list of '+SN(2)+', for example CHRISTMAS or CUTE. It shows in every game\'s '+SMENU[SK]+' menu.','','NEW LIST').then(function(m){if(!m)return;
   if(SLISTS.some(function(l){return l.toLowerCase()==m.toLowerCase()}))return tell('There is already a list called '+m+'.','NAME IN USE');
   return mkdir(SR+'/'+m).then(tShells)}).catch(fail);
  if(a=='sclr'){document.querySelectorAll('input[data-sc]').forEach(function(c){c.checked=false});return shellSel()}
- if(a=='sdel'){var s=shellChecked();return ask('Delete '+s.length+' shell'+(s.length==1?'':'s')+'? This cannot be undone.\n\nGames that use them will need a shell chosen again.','DELETE','DELETE SHELLS',1).then(function(y){if(!y)return;
+ if(a=='sdel'){var s=shellChecked();return ask('Delete '+s.length+' '+SN(s.length)+'? This cannot be undone.\n\nGames that use them will need one chosen again.','DELETE','DELETE '+SN(2).toUpperCase(),1).then(function(y){if(!y)return;
   return s.reduce(function(p,o){return p.then(function(){return del(SR+'/'+o.L+'/'+o.x.n)})},Promise.resolve()).then(tShells)}).catch(fail)}
- if(a=='smv'){var s=shellChecked();return choose('MOVE SHELLS','Move '+s.length+' shell'+(s.length==1?'':'s')+' to another list. Games that use them will need them chosen again.',
-  SLISTS.map(function(l){var all=s.every(function(o){return o.L==l});return{t:l,s:all?'all here now':(SL[l]||[]).length+' shell'+((SL[l]||[]).length==1?'':'s'),off:all}})).then(function(k){if(k<0)return;
+ if(a=='smv'){var s=shellChecked();return choose('MOVE '+SN(2).toUpperCase(),'Move '+s.length+' '+SN(s.length)+' to another list. Games that use them will need them chosen again.',
+  SLISTS.map(function(l){var all=s.every(function(o){return o.L==l});return{t:l,s:all?'all here now':(SL[l]||[]).length+' '+SN((SL[l]||[]).length),off:all}})).then(function(k){if(k<0)return;
   var to=SLISTS[k],clash=[];s.reduce(function(p,o){if(o.L==to)return p;return p.then(function(){return move(SR+'/'+o.L+'/'+o.x.n,SR+'/'+to+'/'+o.x.n).then(function(j){if(j._st==409)clash.push(stem(o.x.n))})})},Promise.resolve())
-  .then(function(){if(clash.length)return tell(to+' already has shells called '+clash.join(', ')+', so those stayed where they were.','SOME NOT MOVED')}).then(tShells).catch(fail)})}
- if(a=='del')ask('Delete the shell '+stem(x.n)+'? This cannot be undone.'+NOTE,'DELETE','DELETE SHELL',1).then(function(y){if(y)return del(f).then(tShells)}).catch(fail);
- if(a=='ren')askName('Games that use this shell will need it chosen again.',stem(x.n),'RENAME SHELL').then(function(m){if(!m)return;
+  .then(function(){if(clash.length)return tell(to+' already has '+SN(2)+' called '+clash.join(', ')+', so those stayed where they were.','SOME NOT MOVED')}).then(tShells).catch(fail)})}
+ if(a=='del')ask('Delete the '+SN(1)+' '+stem(x.n)+'? This cannot be undone.'+NOTE,'DELETE','DELETE '+SN(1).toUpperCase(),1).then(function(y){if(y)return del(f).then(tShells)}).catch(fail);
+ if(a=='ren')askName('Games that use this '+SN(1)+' will need it chosen again.',stem(x.n),'RENAME '+SN(1).toUpperCase()).then(function(m){if(!m)return;
   return move(f,SR+'/'+L+'/'+m+x.n.slice(x.n.lastIndexOf('.'))).then(function(j){if(j._st==409)return tell('That name is already used.','NAME IN USE');tShells()})}).catch(fail);
- if(a=='mv')choose('MOVE SHELL','Move '+stem(x.n)+' to another list. Games that use it will need it chosen again.',
-  SLISTS.map(function(l){return{t:l,s:l==L?'here now':(SL[l]||[]).length+' shell'+((SL[l]||[]).length==1?'':'s'),off:l==L}})).then(function(k){if(k<0)return;var to=SLISTS[k];
-  return move(f,SR+'/'+to+'/'+x.n).then(function(j){if(j._st==409)return tell(to+' already has a shell with that name.','NAME IN USE');tShells()})}).catch(fail);
+ if(a=='mv')choose('MOVE '+SN(1).toUpperCase(),'Move '+stem(x.n)+' to another list. Games that use it will need it chosen again.',
+  SLISTS.map(function(l){return{t:l,s:l==L?'here now':(SL[l]||[]).length+' '+SN((SL[l]||[]).length),off:l==L}})).then(function(k){if(k<0)return;var to=SLISTS[k];
+  return move(f,SR+'/'+to+'/'+x.n).then(function(j){if(j._st==409)return tell(to+' already has a '+SN(1)+' with that name.','NAME IN USE');tShells()})}).catch(fail);
  if(a=='up')pickFiles('image/*',1).then(function(fs){shellUpload(L,fs)})}
 function shellUpload(L,fs){fs=fs.filter(function(f){return/^image\//.test(f.type)||/\.(png|jpe?g|webp|bmp|gif)$/i.test(f.name)});
- if(!fs.length)return tell('Only pictures can be shells (PNG, JPG, WebP, BMP...).','NOT A PICTURE');var i=0,P_=$('shprog');
+ if(!fs.length)return tell('Only pictures can be '+SN(2)+' (PNG, JPG, WebP, BMP...).','NOT A PICTURE');var i=0,P_=$('shprog');
   (function n(){if(i>=fs.length){P_.innerHTML='';return tShells()}var f=fs[i++];P_.innerHTML='<p>Making '+E(f.name)+' ready ('+i+' of '+fs.length+')...</p>';
    shellPng(f).then(function(r){var name=stem(f.name).replace(/[\/\\:*?"<>|]/g,'_').slice(0,60)+'.png';
-    return(SL[L].some(function(y){return y.n.toLowerCase()==name.toLowerCase()})?ask(name+' is already in '+L+'. Replace it?','REPLACE','SHELL ALREADY THERE'):Promise.resolve(true)).then(function(y){if(!y)return n();
+    return(SL[L].some(function(y){return y.n.toLowerCase()==name.toLowerCase()})?ask(name+' is already in '+L+'. Replace it?','REPLACE','ALREADY THERE'):Promise.resolve(true)).then(function(y){if(!y)return n();
     P_.innerHTML='<p>Uploading '+E(name)+' ('+i+' of '+fs.length+')'+(r.note?' - '+E(r.note):'')+'</p><div class=bar><div id=shb></div></div>';
     return put(SR+'/'+L+'/'+name,r.blob,function(a,b){$('shb').style.width=(100*a/b)+'%'}).then(n)})}).catch(function(e){fail(e);n()})})()}
 /* any picture -> 480 x 480 PNG: a square picture is scaled; another shape is scaled to cover the square and centred */
 function shellPng(f){return new Promise(function(res,rej){var u=URL.createObjectURL(f),im=new Image();
- im.onload=function(){var w=im.naturalWidth,h=im.naturalHeight,c=document.createElement('canvas');c.width=c.height=480;var x=c.getContext('2d');
+ im.onload=function(){var w=im.naturalWidth,h=im.naturalHeight,c=document.createElement('canvas');
+  if(SK==1){var q=Math.min(1,1024/Math.max(w,h));c.width=Math.round(w*q);c.height=Math.round(h*q);var y=c.getContext('2d');y.drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(u);
+   return c.toBlob(function(b){b?res({blob:b,note:q<1?'made smaller from '+w+' x '+h:(/png$/i.test(f.type)?'':'turned into PNG')}):rej(new Error('Could not make a PNG of '+f.name))},'image/png')}
+  c.width=c.height=480;var x=c.getContext('2d');
   var s=Math.max(480/w,480/h),dw=w*s,dh=h*s;x.imageSmoothingQuality='high';x.drawImage(im,(480-dw)/2,(480-dh)/2,dw,dh);URL.revokeObjectURL(u);
   var note=w==480&&h==480?(/png$/i.test(f.type)?'':'turned into PNG'):(w==h?'resized from '+w+' x '+h:'cut to a square from '+w+' x '+h);
   c.toBlob(function(b){b?res({blob:b,note:note}):rej(new Error('Could not make a PNG of '+f.name))},'image/png')};
@@ -526,7 +538,7 @@ B.addEventListener('dragleave',function(e){B.classList.remove('drop');if(TAB=='s
 B.addEventListener('drop',function(e){if(TAB=='shells'){e.preventDefault();var b=dropList(e),fs=Array.prototype.slice.call(e.dataTransfer.files);
   document.querySelectorAll('[data-dl]').forEach(function(x){x.classList.remove('drop')});if(!fs.length)return;
   if(b)return shellUpload(SLISTS[+b.dataset.dl],fs);
-  return choose('UPLOAD SHELLS','Which list should '+(fs.length==1?fs[0].name:fs.length+' pictures')+' go into?',SLISTS.map(function(l){return{t:l,s:(SL[l]||[]).length+' shell'+((SL[l]||[]).length==1?'':'s')}}))
+  return choose('UPLOAD '+SN(2).toUpperCase(),'Which list should '+(fs.length==1?fs[0].name:fs.length+' pictures')+' go into?',SLISTS.map(function(l){return{t:l,s:(SL[l]||[]).length+' '+SN((SL[l]||[]).length)}}))
    .then(function(k){if(k>=0)shellUpload(SLISTS[k],fs)})}
  if(TAB!='files')return;e.preventDefault();B.classList.remove('drop');var dt=e.dataTransfer,ens=[];
  if(dt.items)for(var k=0;k<dt.items.length;k++){var g=dt.items[k].webkitGetAsEntry&&dt.items[k].webkitGetAsEntry();if(g)ens.push(g)}

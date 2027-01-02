@@ -1746,8 +1746,15 @@ static bool s_shell_pic;                           /* the picture is in use */
 #define SHELLS_OLD  "/sdcard/skins/TMGC COLOUR SHELLS"
 static const char *const SHELL_FOLDERS[5] = { "COLOUR TMGC", "COLOUR DIGIMON", "CLASSIC TMGC", "CLASSIC DIGIMON", "CLASSIC OTHER" };
 static char s_shell_file[112];                     /* this game's chosen picture, "FOLDER/file" ("" = none) */
-/* (2026-12-24, Discord) parts of a classic's skin switched off for that game: 1 shell, 2 screen, 4 icons (NVS "sk<fnv>") */
-static uint8_t s_skin_off;
+/* (2027-01-02, owner) the rest of the old skins/<game>/ folders work like CUSTOM SHELLS: pictures in
+ * SD:/skins/CUSTOM ICONS/<list>/ and SD:/skins/CUSTOM BACKGROUNDS/<list>/, chosen per game (NVS "ci<fnv>" / "cb<fnv>" =
+ * "FOLDER/file"). (Before: which parts of a classic's skin were switched off, NVS "sk<fnv>": 1 shell, 2 screen, 4 icons -
+ * read once when the old folders are moved.) */
+#define ICONS_ROOT "/sdcard/skins/CUSTOM ICONS"
+#define BACKS_ROOT "/sdcard/skins/CUSTOM BACKGROUNDS"
+static char s_icon_file[112], s_back_file[112];   /* this classic's CUSTOM ICONS / CUSTOM BACKGROUND ("" = none) */
+static bool s_skin_pick;                           /* a picker set them: skin_classic_load keeps them (no NVS read) */
+static bool s_skin_pad_ok;                         /* Yasashii: its CUSTOM ICONS picture (the buttons) is in use */
 static bool s_shell_custom, s_prep_custom;          /* s_shell_img is that picture / the picture being read is one */
 static inline bool clock_shown(void) { return s_shell_pic ? s_gclock_sk : s_game_clock; }
 static inline bool battery_shown(void) { return s_shell_pic ? s_bat_sk : s_battery_on; }
@@ -6798,6 +6805,11 @@ static void shells_folders_prepare(void)           /* SD:/skins/CUSTOM SHELLS/<g
         }
     }
     for (int i = 0; i < 5; i++) { snprintf(to, sizeof to, SHELLS_ROOT "/%s", SHELL_FOLDERS[i]); mkdir(to, 0777); }
+    mkdir(ICONS_ROOT, 0777); mkdir(BACKS_ROOT, 0777);   /* (2027-01-02: classic icons and backgrounds, a folder per classic list) */
+    for (int i = 2; i < 5; i++) {
+        snprintf(to, sizeof to, ICONS_ROOT "/%s", SHELL_FOLDERS[i]); mkdir(to, 0777);
+        snprintf(to, sizeof to, BACKS_ROOT "/%s", SHELL_FOLDERS[i]); mkdir(to, 0777);
+    }
 }
 static void sd_organise(void)
 {
@@ -12208,7 +12220,8 @@ static void skin_shell_prepare(const char *filename, int mode)
     struct stat st;
     if (s_shell_file[0] && !s_dev_noskin && snprintf(fn, sizeof fn, SHELLS_ROOT "/%s", s_shell_file) < (int)sizeof fn &&
         stat(fn, &st) == 0 && S_ISREG(st.st_mode)) s_prep_custom = true;
-    else if ((s_skin_off & 1) || !skin_dir(filename, dir, sizeof dir) || !skin_file(dir, "shell", fn, sizeof fn)) return;
+    else return;                                  /* (2027-01-02: skins/<game>/shell.png moves into CUSTOM SHELLS) */
+    (void)dir;
     const int64_t t0 = esp_timer_get_time();
     uint16_t *img = heap_caps_malloc(SCR_W * SCR_H * 2, MALLOC_CAP_SPIRAM);
     uint8_t *a = heap_caps_malloc(SCR_W * SCR_H, MALLOC_CAP_SPIRAM);
@@ -12235,7 +12248,7 @@ static uint32_t shell_picture_need(const char *filename)
     if (nvs_open("settings", NVS_READONLY, &nvs) == ESP_OK) { have = nvs_get_str(nvs, k, f, &len) == ESP_OK && f[0]; nvs_close(nvs); }
     struct stat st;
     if (have) { snprintf(fn, sizeof fn, SHELLS_ROOT "/%s%s", strchr(f, '/') ? "" : "COLOUR TMGC/", f); have = stat(fn, &st) == 0; }
-    if (!have) have = skin_dir(filename, dir, sizeof dir) && skin_file(dir, "shell", fn, sizeof fn);
+    (void)dir;
     return have ? (uint32_t)SCR_W * SCR_H * 3u + 32u * 1024u : 0;
 }
 static void skin_shell_load(const char *filename)    /* in shell_load: finish the picture over the game's shell colour */
@@ -12354,16 +12367,52 @@ static uint16_t skin_behind_lcd(uint16_t c)
     r += (196 - r) * 29 / 100; g += (204 - g) * 29 / 100; b += (182 - b) * 29 / 100;
     return RGB565(r, g, b);
 }
+static void skin_choice_key(char *k, size_t n, const char *pre, const char *filename)
+{
+    snprintf(k, n, "%s%08lx", pre, (unsigned long)rs_fnv((const uint8_t *)filename, strlen(filename)));
+}
+static void skin_choice_load(const char *filename)   /* a classic starts: its CUSTOM ICONS / CUSTOM BACKGROUND */
+{
+    s_icon_file[0] = s_back_file[0] = 0;
+    nvs_handle_t nvs;
+    if (!filename || nvs_open("settings", NVS_READONLY, &nvs) != ESP_OK) return;
+    char k[16]; size_t l;
+    skin_choice_key(k, sizeof k, "ci", filename); l = sizeof s_icon_file;
+    if (nvs_get_str(nvs, k, s_icon_file, &l) != ESP_OK) s_icon_file[0] = 0;
+    skin_choice_key(k, sizeof k, "cb", filename); l = sizeof s_back_file;
+    if (nvs_get_str(nvs, k, s_back_file, &l) != ESP_OK) s_back_file[0] = 0;
+    nvs_close(nvs);
+}
+static void skin_choice_save(int kind)              /* 1 icons, 2 background: the running game's choice */
+{
+    if (!s_game_file[0]) return;
+    const char *v = kind == 1 ? s_icon_file : s_back_file;
+    char k[16]; skin_choice_key(k, sizeof k, kind == 1 ? "ci" : "cb", s_game_file);
+    nvs_handle_t nvs;
+    if (nvs_open("settings", NVS_READWRITE, &nvs) != ESP_OK) return;
+    if (v[0]) nvs_set_str(nvs, k, v); else nvs_erase_key(nvs, k);
+    nvs_commit(nvs); nvs_close(nvs);
+}
+static bool skin_choice_path(const char *root, const char *rel, char *out, size_t n)
+{
+    struct stat st;
+    return !s_dev_noskin && rel[0] && snprintf(out, n, "%s/%s", root, rel) < (int)n && stat(out, &st) == 0 && S_ISREG(st.st_mode);
+}
 static void skin_classic_load(const char *filename)  /* classics: screen and icons pictures (during the loading screen) */
 {
-    char dir[96], fn[128], err[64];
+    char fn[200], err[64], ifn[200], bfn[200];
     skin_classic_free();
-    if (!skin_dir(filename, dir, sizeof dir)) return;
+    s_skin_pad_ok = false;
+    if (!s_skin_pick) skin_choice_load(filename);
+    s_skin_pick = false;
+    const bool has_i = skin_choice_path(ICONS_ROOT, s_icon_file, ifn, sizeof ifn);
+    bool has_b = skin_choice_path(BACKS_ROOT, s_back_file, bfn, sizeof bfn);
+    if (!has_i && !has_b) return;
     const int64_t t0 = esp_timer_get_time();
     int iw = 0, ih = 0;
     int16_t cells[10][4];
     const int nic = cls_icon_cells(cells);         /* 8 (E0C6200 toys) or 10 (V3, Uratama: 2026-12-15) icons, 0 = none */
-    if (nic && !(s_skin_off & 4) && skin_file(dir, "icons", fn, sizeof fn) && img_size(fn, &iw, &ih) && ih > 0) {
+    if (nic && has_i && snprintf(fn, sizeof fn, "%s", ifn) > 0 && img_size(fn, &iw, &ih) && ih > 0) {
         /* read with 64x64 pixels per icon: coverage for the full-resolution icons, and bit masks (screenshots) */
         const int per = nic / 2;                   /* icons per row in the two-row layout */
         const bool row = iw >= nic * ih / 2;       /* one row of all of them, else two rows */
@@ -12422,24 +12471,25 @@ static void skin_classic_load(const char *filename)  /* classics: screen and ico
             heap_caps_free(s_skin_ic64); s_skin_ic64 = NULL;
         }
         heap_caps_free(ip); heap_caps_free(ia);
-    } else if (!(s_skin_off & 4) && skin_file(dir, "icons", fn, sizeof fn)) ESP_LOGW(TAG, "Skin: %s not used (not a PNG or BMP)", fn + 8);
-    if (cls_pad_count() && skin_file(dir, "buttons", fn, sizeof fn)) {   /* Yasashii: the six buttons, unlit and lit */
+    } else if (nic && has_i) ESP_LOGW(TAG, "Skin: %s not used (not a PNG or BMP)", ifn + 8);
+    if (cls_pad_count() && has_i && snprintf(fn, sizeof fn, "%s", ifn) > 0) {   /* Yasashii: the six buttons, unlit and lit */
         uint16_t *bp = heap_caps_malloc(192 * 256 * 2, MALLOC_CAP_SPIRAM); uint8_t *ba = heap_caps_malloc(192 * 256, MALLOC_CAP_SPIRAM);
         int bw = 0, bh = 0;
         if (bp && ba && img_load(fn, 192, 256, bp, ba, &bw, &bh, err, sizeof err)) {
             cls_set_pad_art(bp, ba);
             pad_sprites_invalidate();
+            s_skin_pad_ok = true;
             ESP_LOGI(TAG, "Skin: buttons picture %s (%dx%d)", fn + 8, bw, bh);
         } else ESP_LOGW(TAG, "Skin: %s not used (%s)", fn + 8, bp && ba ? err : "not enough memory");
         heap_caps_free(bp); heap_caps_free(ba);
     }
 #if TL_AUTOTEST == 14
-    s_skin_off |= 2;                               /* (test: icons only, like Minty's Umino) */
+    has_b = false;                                 /* (test: icons only, like Minty's Umino) */
 #endif
     const uint16_t paper = cls_paper();            /* the plain LCD colour (transparent parts, or no screen picture) */
     uint16_t *bg = heap_caps_malloc(480 * 480 * 2, MALLOC_CAP_SPIRAM), *b128 = heap_caps_malloc(128 * 128 * 2, MALLOC_CAP_SPIRAM);
     bool have_screen = false;
-    if (bg && b128 && !(s_skin_off & 2) && skin_file(dir, "screen", fn, sizeof fn)) {   /* kept at 480x480: shown at the panel's resolution behind the dots */
+    if (bg && b128 && has_b && snprintf(fn, sizeof fn, "%s", bfn) > 0) {   /* kept at 480x480: shown at the panel's resolution behind the dots */
         uint8_t *ba = heap_caps_malloc(480 * 480, MALLOC_CAP_SPIRAM);
         int sw = 0, sh = 0;
         if (ba && img_load(fn, 480, 480, bg, ba, &sw, &sh, err, sizeof err)) {
@@ -12677,10 +12727,10 @@ static void shell_reload(void)
     skin_shell_load(s_game_file);
     shell_apply();
 }
-static int shell_files(const char *folder, char (*out)[64], int max)   /* the pictures in SD:/skins/CUSTOM SHELLS/<folder>, sorted */
+static int shell_files_in(const char *root, const char *folder, char (*out)[64], int max)   /* the pictures in <root>/<folder>, sorted */
 {
     int n = 0;
-    char dp[96]; snprintf(dp, sizeof dp, SHELLS_ROOT "/%s", folder);
+    char dp[112]; snprintf(dp, sizeof dp, "%s/%s", root, folder);
     DIR *d = opendir(dp);
     if (!d) return 0;
     struct dirent *e;
@@ -12756,37 +12806,59 @@ static void shell_pick(void)
 }
 static void dev_skin_job(void *a);
 static int cls_group(const ClsInfo *ci);
-/* Quick menu > SHELL > CUSTOM SHELLS > a folder: NONE, then the pictures in SD:/skins/CUSTOM SHELLS/<folder>. Live like
- * SHELL COLOURS (A previous, B next, C done) when the shell can be seen, else a list. */
-static void custom_shell_pick_in(const char *folder)
+/* Quick menu > SHELL > CUSTOM SHELLS / CUSTOM ICONS / CUSTOM BACKGROUND (kind 0 / 1 / 2; icons and backgrounds:
+ * classics, 2027-01-02) */
+static const char *pk_root(int k) { return k == 0 ? SHELLS_ROOT : k == 1 ? ICONS_ROOT : BACKS_ROOT; }
+static char *pk_file(int k) { return k == 0 ? s_shell_file : k == 1 ? s_icon_file : s_back_file; }
+static const char *pk_title(int k) { return k == 0 ? IC_PICSHELL " CUSTOM" : k == 1 ? IC_GRID " ICONS" : IC_SCREEN " BACKGROUND"; }
+static bool pk_loaded(int k)                        /* the chosen picture is in use */
+{
+    return k == 0 ? s_shell_custom : k == 1 ? (s_skin_ic64 != NULL || s_skin_pad_ok) : (s_skin_scr480 && !s_skin_scr_paper);
+}
+static void pk_reload(int k)
+{
+    if (k == 0) { shell_reload(); return; }
+    s_present_on = false;
+    while (s_presenting) vTaskDelay(pdMS_TO_TICKS(2));
+    s_skin_pick = true;
+    emu_call_here(dev_skin_job, NULL);             /* (the emulator waits while the pictures are read) */
+    s_skin_pick = false;
+    s_show_all = true;
+}
+static void pk_save(int k) { if (k == 0) shell_file_save(); else skin_choice_save(k); }
+/* a folder: NONE, then the pictures in SD:/skins/CUSTOM .../<folder>. Live like SHELL COLOURS (A previous, B next,
+ * C done) when the game can be seen, else a list. */
+static void custom_pick_in(int kind, const char *folder)
 {
     enum { MAXF = 40 };
     static EXT_RAM_BSS_ATTR char files[MAXF][64];
-    const int nf = shell_files(folder, files, MAXF);
+    const char *root = pk_root(kind);
+    char *file = pk_file(kind);
+    const int nf = shell_files_in(root, folder, files, MAXF);
     if (!nf) {
         vlcd_clear(0);
-        vlcd_title(IC_PICSHELL " CUSTOM");
+        vlcd_title(pk_title(kind));
         vlcd_rect(6, 44, VL - 12, 59, 1);
-        vlcd_text_small_center(50, "NO SHELL PICTURES FOUND.", 2);
-        vlcd_text_small_center(61, "PUT PNG PICTURES (480X480)", 2);
+        vlcd_text_small_center(50, kind == 0 ? "NO SHELL PICTURES FOUND." : kind == 1 ? "NO ICON PICTURES FOUND." : "NO BACKGROUNDS FOUND.", 2);
+        vlcd_text_small_center(61, kind == 1 ? "PUT PNG PICTURES OF ICONS" : "PUT PNG PICTURES (480X480)", 2);
         vlcd_text_small_center(70, "IN THE SD CARD'S FOLDER", 2);
-        vlcd_text_small_center(79, "SKINS/CUSTOM SHELLS/", 2);
+        vlcd_text_small_center(79, kind == 0 ? "SKINS/CUSTOM SHELLS/" : kind == 1 ? "SKINS/CUSTOM ICONS/" : "SKINS/CUSTOM BACKGROUNDS/", 2);
         vlcd_text_small_center(88, folder, 2);
         vlcd_text_center(134, "C:BACK", 1);
         vlcd_clock(); vlcd_battery(); vlcd_present();
         while (!(keys_poll() & 6)) vTaskDelay(pdMS_TO_TICKS(10));
         return;
     }
-    char start[112]; snprintf(start, sizeof start, "%s", s_shell_file);
+    char start[112]; snprintf(start, sizeof start, "%s", file);
     char fp[200];
-    #define CS_PATH(i) (snprintf(fp, sizeof fp, SHELLS_ROOT "/%s/%s", folder, files[(i) - 1]), fp)
+    #define CS_PATH(i) (snprintf(fp, sizeof fp, "%s/%s/%s", root, folder, files[(i) - 1]), fp)
     int cur = 0;
     for (int i = 0; i < nf; i++) {
         char t[112]; snprintf(t, sizeof t, "%s/%s", folder, files[i]);
-        if (s_shell_custom && !strcmp(t, s_shell_file)) cur = i + 1;
+        if (pk_loaded(kind) && !strcmp(t, file)) cur = i + 1;
     }
     const int N = nf + 1;
-    #define CS_SET(i) do { if ((i) == 0) s_shell_file[0] = 0; else snprintf(s_shell_file, sizeof s_shell_file, "%s/%s", folder, files[(i) - 1]); shell_reload(); } while (0)
+    #define CS_SET(i) do { if ((i) == 0) file[0] = 0; else snprintf(file, 112, "%s/%s", folder, files[(i) - 1]); pk_reload(kind); } while (0)
     if (!shell_preview_ready()) {
         static EXT_RAM_BSS_ATTR char rows[MAXF + 1][24];
         const char *it[MAXF + 1];
@@ -12796,17 +12868,17 @@ static void custom_shell_pick_in(const char *folder)
             snprintf(rows[i], sizeof rows[i], "%s%s", i == cur ? "*" : " ", nm);
             it[i] = rows[i];
         }
-        int r = run_list(IC_PICSHELL " CUSTOM", it, N, cur);   /* (short: "THIS GAME" at the right) */
+        int r = run_list(pk_title(kind), it, N, cur);   /* (short: "THIS GAME" at the right) */
         if (r >= 0 && r != cur) {
             CS_SET(r);
-            if (r && !s_shell_custom) {               /* (2026-12-15) say why the picture is not used */
-                const bool webp = img_is_webp(CS_PATH(r)), mem = !webp && s_shell_nomem;
+            if (r && !pk_loaded(kind)) {              /* (2026-12-15) say why the picture is not used */
+                const bool webp = img_is_webp(CS_PATH(r)), mem = !webp && kind == 0 && s_shell_nomem;
                 vlcd_clear(0);
-                vlcd_title(IC_PICSHELL " CUSTOM");
+                vlcd_title(pk_title(kind));
                 vlcd_rect(6, 50, VL - 12, 40, 1);
                 vlcd_text_small_center(56, webp ? "THIS IS A WEBP PICTURE," : mem ? "NOT ENOUGH MEMORY FOR" : "TAMANEST CANNOT READ", 2);
-                vlcd_text_small_center(67, webp ? "NOT A PNG. SAVE IT AGAIN" : mem ? "THIS PICTURE WITH THIS" : "THIS PICTURE. USE A 480X480", 2);
-                vlcd_text_small_center(76, webp ? "AS PNG ON A COMPUTER." : mem ? "GAME. SEE THE TIP BELOW." : "PNG OR BMP FILE.", 2);
+                vlcd_text_small_center(67, webp ? "NOT A PNG. SAVE IT AGAIN" : mem ? "THIS PICTURE WITH THIS" : kind == 1 ? "THIS PICTURE. USE A PNG" : "THIS PICTURE. USE A 480X480", 2);
+                vlcd_text_small_center(76, webp ? "AS PNG ON A COMPUTER." : mem ? "GAME. SEE THE TIP BELOW." : kind == 1 ? "OR BMP FILE." : "PNG OR BMP FILE.", 2);
                 if (mem) {
                     vlcd_text_small_center(100, "TIP: SETTINGS > ROMS", 2);
                     vlcd_text_small_center(109, "> FAST LOAD, PIN THIS GAME.", 2);
@@ -12830,9 +12902,9 @@ static void custom_shell_pick_in(const char *folder)
                 char t[32], c[12];
                 if (cur) {
                     shell_file_title(files[cur - 1], t, sizeof t);
-                    if (!s_shell_custom) {                /* (too big, wrong kind of file, no memory) */
+                    if (!pk_loaded(kind)) {               /* (too big, wrong kind of file, no memory) */
                         if (img_is_webp(CS_PATH(cur))) snprintf(t, sizeof t, "WEBP: SAVE AS PNG");   /* (one line: the box has room for one) */
-                        else if (s_shell_nomem) snprintf(t, sizeof t, "NOT ENOUGH MEMORY");
+                        else if (kind == 0 && s_shell_nomem) snprintf(t, sizeof t, "NOT ENOUGH MEMORY");
                         else snprintf(t, sizeof t, "CANNOT READ IT");
                     }
                 } else snprintf(t, sizeof t, "NONE");
@@ -12842,7 +12914,7 @@ static void custom_shell_pick_in(const char *folder)
             }
             uint8_t down = keys_poll();
             if (down) last_key = esp_timer_get_time();
-            else if (esp_timer_get_time() - last_key > SHELL_PICK_IDLE_S * 1000000LL) { ESP_LOGI(TAG, "Custom shell picker closed: no key for %d s", SHELL_PICK_IDLE_S); break; }
+            else if (esp_timer_get_time() - last_key > SHELL_PICK_IDLE_S * 1000000LL) { ESP_LOGI(TAG, "Custom picture picker closed: no key for %d s", SHELL_PICK_IDLE_S); break; }
             if (down & 4) break;
             if (down & 3) {
                 cur = (down & 1) ? (cur + N - 1) % N : (cur + 1) % N;
@@ -12856,10 +12928,8 @@ static void custom_shell_pick_in(const char *folder)
     }
     #undef CS_SET
     #undef CS_PATH
-    if (s_shell_custom ? strcmp(start, s_shell_file) : start[0] != 0) {
-        if (!s_shell_custom) s_shell_file[0] = 0;   /* (one that could not be read is not kept) */
-        shell_file_save();
-    }
+    if (!pk_loaded(kind)) file[0] = 0;            /* (one that could not be read is not kept) */
+    if (strcmp(start, file)) pk_save(kind);
 }
 static const char *shell_own_folder(void)          /* the CUSTOM SHELLS folder of the running game's list */
 {
@@ -12867,21 +12937,23 @@ static const char *shell_own_folder(void)          /* the CUSTOM SHELLS folder o
     if (s_cls && s_cls_info) { const int g = cls_group(s_cls_info); return SHELL_FOLDERS[g == 1 ? 3 : g == 2 ? 4 : 2]; }
     return SHELL_FOLDERS[0];
 }
-/* Quick menu > SHELL > CUSTOM SHELLS (2026-12-24, Discord: a folder per game list): NONE, then the folders in
- * SD:/skins/CUSTOM SHELLS with how many pictures each holds, this game's list first. Any game may use any folder. */
-static void custom_shell_pick(void)
+/* (2026-12-24, Discord: a folder per game list) NONE, then the folders in SD:/skins/CUSTOM ... with how many pictures
+ * each holds, this game's list first. Any game may use any folder (icons and backgrounds: the classic lists). */
+static void custom_pick(int kind)
 {
     enum { MAXD = 16 };
     static EXT_RAM_BSS_ATTR char dirs[MAXD][48];
+    const char *root = pk_root(kind);
+    char *file = pk_file(kind);
     int nd = 0;
     const char *own = shell_own_folder();
     snprintf(dirs[nd++], 48, "%s", own);
-    for (int i = 0; i < 5; i++) if (strcmp(SHELL_FOLDERS[i], own)) snprintf(dirs[nd++], 48, "%s", SHELL_FOLDERS[i]);
-    DIR *d = opendir(SHELLS_ROOT);                 /* folders the player made too */
+    for (int i = kind ? 2 : 0; i < 5; i++) if (strcmp(SHELL_FOLDERS[i], own)) snprintf(dirs[nd++], 48, "%s", SHELL_FOLDERS[i]);
+    DIR *d = opendir(root);                        /* folders the player made too */
     struct dirent *e;
     while (d && nd < MAXD && (e = readdir(d))) {
         if (e->d_name[0] == '.' || e->d_name[0] == '_' || strlen(e->d_name) >= 48) continue;
-        char p2[128]; struct stat st; snprintf(p2, sizeof p2, SHELLS_ROOT "/%s", e->d_name);
+        char p2[128]; struct stat st; snprintf(p2, sizeof p2, "%s/%s", root, e->d_name);
         if (stat(p2, &st) != 0 || !S_ISDIR(st.st_mode)) continue;
         bool known = false;
         for (int i = 0; i < nd; i++) if (!strcasecmp(dirs[i], e->d_name)) known = true;
@@ -12893,51 +12965,32 @@ static void custom_shell_pick(void)
         static EXT_RAM_BSS_ATTR char rows[MAXD + 1][24];
         const char *it[MAXD + 1];
         static EXT_RAM_BSS_ATTR char cnt_files[40][64];
-        snprintf(rows[0], sizeof rows[0], "%sNONE", s_shell_custom ? " " : "*");
+        const bool on = pk_loaded(kind);
+        snprintf(rows[0], sizeof rows[0], "%sNONE", on ? " " : "*");
         it[0] = rows[0];
         for (int i = 0; i < nd; i++) {
-            const int c = shell_files(dirs[i], cnt_files, 40);
-            const bool here = s_shell_custom && !strncmp(s_shell_file, dirs[i], strlen(dirs[i])) && s_shell_file[strlen(dirs[i])] == '/';
+            const int c = shell_files_in(root, dirs[i], cnt_files, 40);
+            const bool here = on && !strncmp(file, dirs[i], strlen(dirs[i])) && file[strlen(dirs[i])] == '/';
             char nm[24], v[8];
             snprintf(nm, sizeof nm, "%s%.13s", here ? "*" : " ", dirs[i]);
             snprintf(v, sizeof v, "%d >", c);
             list_item(rows[i + 1], sizeof rows[i + 1], nm, v);
             it[i + 1] = rows[i + 1];
         }
-        int r = run_list(IC_PICSHELL " CUSTOM", it, nd + 1, sel);   /* (short: "THIS GAME" at the right) */
+        int r = run_list(pk_title(kind), it, nd + 1, sel);   /* (short: "THIS GAME" at the right) */
         if (r < 0) return;
         sel = r;
         if (r == 0) {
-            if (s_shell_file[0]) { s_shell_file[0] = 0; shell_reload(); shell_file_save(); }
+            if (file[0]) { file[0] = 0; pk_reload(kind); pk_save(kind); }
             return;
         }
-        custom_shell_pick_in(dirs[r - 1]);
+        custom_pick_in(kind, dirs[r - 1]);
     }
 }
-/* SKIN parts for a classic (2026-12-24, Discord): which of its skin's pictures this game uses */
-static bool skin_has(const char *part)
-{
-    char dir[96], fn[160];
-    return skin_dir(s_game_file, dir, sizeof dir) && skin_file(dir, part, fn, sizeof fn);
-}
-static void skin_off_key(char *k, size_t n, const char *filename)
+static void custom_shell_pick(void) { custom_pick(0); }
+static void skin_off_key(char *k, size_t n, const char *filename)   /* (the old per-game skin parts, read when moving) */
 {
     snprintf(k, n, "sk%08lx", (unsigned long)rs_fnv((const uint8_t *)filename, strlen(filename)));
-}
-static void skin_part_toggle(uint8_t bit)
-{
-    s_skin_off ^= bit;
-    char k[16]; skin_off_key(k, sizeof k, s_game_file);
-    nvs_handle_t nvs;
-    if (nvs_open("settings", NVS_READWRITE, &nvs) == ESP_OK) {
-        if (s_skin_off) nvs_set_i32(nvs, k, s_skin_off); else nvs_erase_key(nvs, k);
-        nvs_commit(nvs); nvs_close(nvs);
-    }
-    emu_call_here(dev_skin_job, NULL);             /* (the screen / icons pictures again, the emulator waiting) */
-    skin_shell_prepare(s_game_file, 2);
-    shell_load(s_game_file);
-    ESP_LOGI(TAG, "Skin parts for %s: shell %s, screen %s, icons %s", s_game_file, s_skin_off & 1 ? "off" : "on",
-             s_skin_off & 2 ? "off" : "on", s_skin_off & 4 ? "off" : "on");
 }
 /* PALETTE for the classic toys (2026-12-08, from Rurounik's ClassicPalette23: his 10 presets, 12 more, 64 custom
  * colours). The LCD's paper, light, mid and dark tones; the 1-bit toys use paper and dark, Tama-Go / Friends all four.
@@ -13672,68 +13725,129 @@ static void home_counts(int n[5])
     ESP_LOGI(TAG, "Home menu: games per item %d %d %d %d %d (%lld ms)", n[0], n[1], n[2], n[3], n[4],
              (long long)((esp_timer_get_time() - t0) / 1000));
 }
-/* (2026-12-24, owner) once: shell pictures inside skin folders (skins/<game>/shell.png, the BrickEmuPy layout) move into
- * skins/CUSTOM SHELLS/<game list>/, named after their skin folder ("DIGIMON V1.png"), and every game that used one gets
- * it as its custom shell - so nothing changes on screen, and the shells show up in CUSTOM SHELLS for any game. A skin
- * folder used by several games (skins/PS) moves once; all of them get it. Newer skins keep working the old way. */
+/* (2026-12-24, owner) shell pictures inside skin folders (skins/<game>/shell.png, the BrickEmuPy layout) move into
+ * skins/CUSTOM SHELLS/<game list>/; (2027-01-02, owner) the rest of the skin follows: screen.png into
+ * skins/CUSTOM BACKGROUNDS/<list>/ as "<GAME> BACKGROUND.png", icons.png (Yasashii: buttons.png) into
+ * skins/CUSTOM ICONS/<list>/ as "<GAME> ICONS.png" ("<GAME> BUTTONS.png"), named after the game in the list. Every game
+ * that used the folder gets them as its choices (a part it had switched off stays off, a choice it already had is kept),
+ * so nothing changes on screen. A skin folder used by several games moves once. Runs when the skins/ folders change
+ * (names of the folders and their files, NVS settings/skmigh), so a folder added later is moved too. */
+static uint32_t skins_listing_hash(void)
+{
+    uint32_t h = 2166136261u;
+    DIR *d = opendir("/sdcard/skins");
+    if (!d) return 0;
+    struct dirent *e;
+    int n = 0;
+    while ((e = readdir(d))) {
+        const char *nm = e->d_name;
+        if (nm[0] == '.' || nm[0] == '_' || !strcasecmp(nm, "CUSTOM SHELLS") || !strcasecmp(nm, "CUSTOM ICONS") ||
+            !strcasecmp(nm, "CUSTOM BACKGROUNDS") || !strcasecmp(nm, "TMGC COLOUR SHELLS") || !strcasecmp(nm, "vintage")) continue;
+        char dp[160]; struct stat st; snprintf(dp, sizeof dp, "/sdcard/skins/%s", nm);
+        if (stat(dp, &st) != 0 || !S_ISDIR(st.st_mode)) continue;
+        n++;
+        h = (h ^ rs_fnv((const uint8_t *)nm, strlen(nm))) * 16777619u;
+        DIR *d2 = opendir(dp);
+        struct dirent *f;
+        while (d2 && (f = readdir(d2))) if (f->d_name[0] != '.') h = (h ^ rs_fnv((const uint8_t *)f->d_name, strlen(f->d_name))) * 16777619u;
+        if (d2) closedir(d2);
+    }
+    closedir(d);
+    return n ? (h ? h : 1) : 0;
+}
+static void skin_name_clean(const char *in, char *out, size_t n)   /* a game's list name as a file name ("P1 EN" -> "P1") */
+{
+    snprintf(out, n, "%s", in);
+    size_t l = strlen(out);
+    if (l > 3 && !strcmp(out + l - 3, " EN")) out[l - 3] = 0;
+    else if (l > 4 && !strcmp(out + l - 4, " MOD")) out[l - 4] = 0;
+    for (char *p = out; *p; p++) if (strchr("/\\:*?\"<>|", *p)) *p = ' ';
+    if (!out[0]) snprintf(out, n, "SKIN");
+}
 static void skin_shells_migrate(void)
 {
+    if (!s_sd_ok) return;
     nvs_handle_t nvs;
     int32_t done = 0;
-    if (nvs_open("settings", NVS_READONLY, &nvs) == ESP_OK) { nvs_get_i32(nvs, "shmig", &done); nvs_close(nvs); }
-    if (done || !s_sd_ok) return;
+    const uint32_t h0 = skins_listing_hash();
+    if (nvs_open("settings", NVS_READONLY, &nvs) == ESP_OK) { nvs_get_i32(nvs, "skmigh", &done); nvs_close(nvs); }
+    if ((uint32_t)done == h0) return;
+    if (!h0) { save_flag("skmigh", 0); return; }
     const int64_t t0 = esp_timer_get_time();
     char saved_name[sizeof s_loading_name]; snprintf(saved_name, sizeof saved_name, "%s", s_loading_name);
-    static EXT_RAM_BSS_ATTR struct { uint32_t dir; char rel[112]; } moved[24];   /* (static: 2.7 KB kept off the menu task's stack) */
+    static const struct { const char *part, *root, *suffix, *key; uint8_t bit; } PARTS[4] = {
+        { "shell", SHELLS_ROOT, "", "sp", 1 }, { "icons", ICONS_ROOT, " ICONS", "ci", 4 },
+        { "buttons", ICONS_ROOT, " BUTTONS", "ci", 4 }, { "screen", BACKS_ROOT, " BACKGROUND", "cb", 2 } };
+    static EXT_RAM_BSS_ATTR struct { uint32_t dir; char path[96]; char rel[4][112]; } moved[24];   /* (static: kept off the menu task's stack) */
     int nm = 0, nmoved = 0, ngames = 0;
     const int nc = s_cls_cache_n > 0 ? s_cls_cache_n : 0;
     for (int i = 0; i < s_rom_count + nc; i++) {
-        const char *file; int grp;
+        const char *file; int grp; bool classic;
         if (i < s_rom_count) {
             file = s_rom_file[i];
             const RomModel b = rom_base(file);
-            grp = cdigi_model(b) ? 1 : 0;
+            grp = cdigi_model(b) ? 1 : 0; classic = false;
             rom_display_name(file, s_loading_name, sizeof s_loading_name);
         } else {
             const ClsRom *c = &s_cls_cache[i - s_rom_count];
             file = c->file;
             const int g = cls_group(c->ci);
-            grp = g == 1 ? 3 : g == 2 ? 4 : 2;
+            grp = g == 1 ? 3 : g == 2 ? 4 : 2; classic = true;
             snprintf(s_loading_name, sizeof s_loading_name, "%s", c->ci->name);
         }
-        char dir[96], src[128];
+        char dir[96];
         if (!skin_dir(file, dir, sizeof dir)) continue;
         const uint32_t dk = rs_fnv((const uint8_t *)dir, strlen(dir));
-        const char *rel = NULL;
-        for (int k = 0; k < nm; k++) if (moved[k].dir == dk) rel = moved[k].rel;
-        if (!rel && nm < 24 && skin_file(dir, "shell", src, sizeof src)) {
-            const char *base = strrchr(dir, '/') + 1, *ext = strrchr(src, '.');
-            char r[112], to[176];
+        int m = -1;
+        for (int k = 0; k < nm; k++) if (moved[k].dir == dk) m = k;
+        if (m < 0) {
+            if (nm >= 24) continue;
+            m = nm++;
+            memset(&moved[m], 0, sizeof moved[m]);
+            moved[m].dir = dk; snprintf(moved[m].path, sizeof moved[m].path, "%s", dir);
+        }
+        char name[48]; skin_name_clean(s_loading_name, name, sizeof name);
+        for (int p = 0; p < (classic ? 4 : 1); p++) {    /* (colour games: only the shell was ever used) */
+            char src[160];
+            if (moved[m].rel[p][0] || !skin_file(dir, PARTS[p].part, src, sizeof src)) continue;
+            const char *ext = strrchr(src, '.');
+            char r[112], to[200], fd[160];
+            snprintf(fd, sizeof fd, "%s/%s", PARTS[p].root, SHELL_FOLDERS[grp]);
+            mkdir(PARTS[p].root, 0777); mkdir(fd, 0777);
             struct stat st;
             for (int v = 1; v < 10; v++) {
-                if (v == 1) snprintf(r, sizeof r, "%s/%s%s", SHELL_FOLDERS[grp], base, ext);
-                else snprintf(r, sizeof r, "%s/%s %d%s", SHELL_FOLDERS[grp], base, v, ext);
-                snprintf(to, sizeof to, SHELLS_ROOT "/%s", r);
+                if (v == 1) snprintf(r, sizeof r, "%s/%s%s%s", SHELL_FOLDERS[grp], name, PARTS[p].suffix, ext);
+                else snprintf(r, sizeof r, "%s/%s%s %d%s", SHELL_FOLDERS[grp], name, PARTS[p].suffix, v, ext);
+                snprintf(to, sizeof to, "%s/%s", PARTS[p].root, r);
                 if (stat(to, &st) != 0) break;
             }
             if (rename(src, to) == 0) {
-                moved[nm].dir = dk; snprintf(moved[nm].rel, sizeof moved[nm].rel, "%s", r); rel = moved[nm++].rel; nmoved++;
-                ESP_LOGI(TAG, "Custom shells: %s/shell%s moved to skins/CUSTOM SHELLS/%s", dir + 8, ext, r);
+                snprintf(moved[m].rel[p], sizeof moved[m].rel[p], "%s", r); nmoved++;
+                ESP_LOGI(TAG, "Skins: %s/%s%s moved to %s", dir + 8, PARTS[p].part, ext, to + 8);
             }
         }
-        if (!rel) continue;
-        char k[16]; shell_file_key(k, sizeof k, file);
-        if (nvs_open("settings", NVS_READWRITE, &nvs) == ESP_OK) {
+        /* this game's choices: the moved pictures, unless it already had one or had that part switched off */
+        char k[16]; skin_off_key(k, sizeof k, file);
+        int32_t off = 0;
+        if (nvs_open("settings", NVS_READWRITE, &nvs) != ESP_OK) continue;
+        nvs_get_i32(nvs, k, &off);
+        bool set = false;
+        for (int p = 0; p < 4; p++) {
+            if (!moved[m].rel[p][0] || (off & PARTS[p].bit)) continue;
+            if (p == 1 && classic && s_cls_cache[i - s_rom_count].ci->kind == CLS_YAS) continue;   /* (Yasashii: its buttons) */
+            if (p == 2 && classic && s_cls_cache[i - s_rom_count].ci->kind != CLS_YAS) continue;
+            char kk[16]; skin_choice_key(kk, sizeof kk, PARTS[p].key, file);
             char cur[8]; size_t cl = sizeof cur;
-            const esp_err_t e = nvs_get_str(nvs, k, cur, &cl);
-            if (e == ESP_ERR_NVS_NOT_FOUND) { nvs_set_str(nvs, k, rel); nvs_commit(nvs); ngames++; }   /* (a game with its own choice keeps it) */
-            nvs_close(nvs);
+            if (nvs_get_str(nvs, kk, cur, &cl) == ESP_ERR_NVS_NOT_FOUND) { nvs_set_str(nvs, kk, moved[m].rel[p]); set = true; }
         }
+        if (set) { nvs_commit(nvs); ngames++; }
+        nvs_close(nvs);
     }
+    for (int k = 0; k < nm; k++) if (rmdir_mac_junk(moved[k].path)) ESP_LOGI(TAG, "Skins: empty %s/ removed", moved[k].path + 8);
     snprintf(s_loading_name, sizeof s_loading_name, "%s", saved_name);
-    save_flag("shmig", 1);
-    ESP_LOGI(TAG, "Custom shells: %d skin shell(s) moved, %d game(s) set to use them (%lld ms)", nmoved, ngames,
-             (long long)((esp_timer_get_time() - t0) / 1000));
+    save_flag("skmigh", (int)skins_listing_hash());
+    ESP_LOGI(TAG, "Skins: %d picture(s) moved into CUSTOM SHELLS / ICONS / BACKGROUNDS, %d game(s) set to use them (%lld ms)",
+             nmoved, ngames, (long long)((esp_timer_get_time() - t0) / 1000));
 }
 static void classic_menu(int grp)
 {
@@ -14145,12 +14259,6 @@ static void game_orient_begin(const char *filename)   /* a game starts: its own 
         nvs_close(nvs);
     }
     if (want != s_flip) { s_flip = want; orient_turn(); }
-    s_skin_off = 0;                                /* (and which parts of a classic's skin it uses) */
-    skin_off_key(k, sizeof k, filename);
-    if (nvs_open("settings", NVS_READONLY, &nvs) == ESP_OK) {
-        if (nvs_get_i32(nvs, k, &v) == ESP_OK) s_skin_off = (uint8_t)(v & 7);
-        nvs_close(nvs);
-    }
 }
 static void game_orient_end(void)                  /* back in the menus: the main BUTTONS setting */
 {
@@ -17510,13 +17618,12 @@ static void border_menu(void)
 {
     int sel = 0;
     while (1) {
-        static EXT_RAM_BSS_ATTR char gc[24], sh[24], cs[24], bt[24], sb[24], bi[24], k1[24], k2[24], k3[24];   /* (static: kept off the menu task's stack) */
+        static EXT_RAM_BSS_ATTR char gc[24], sh[24], cs[24], bt[24], sb[24], bi[24], k2[24], k3[24];   /* (static: kept off the menu task's stack) */
         static const char *const BI[4] = { "AUTO", "DARK", "LIGHT", "WHITE" };
         list_item(sh, sizeof sh, IC_SHELL " SHELL COLOURS", ">");
         list_item(cs, sizeof cs, IC_PICSHELL " CUSTOM SHELLS", ">");   /* (every game since 2026-12-24, the classic toys too) */
-        list_item(k1, sizeof k1, IC_PICSHELL " SKIN SHELL", s_skin_off & 1 ? "OFF" : "ON");   /* (classics with a skin: which parts */
-        list_item(k2, sizeof k2, IC_SCREEN " SKIN SCREEN", s_skin_off & 2 ? "OFF" : "ON");    /*  of it this game uses) */
-        list_item(k3, sizeof k3, IC_GRID " SKIN ICONS", s_skin_off & 4 ? "OFF" : "ON");
+        list_item(k2, sizeof k2, IC_SCREEN " CUSTOM BACKGROUND", "");   /* (no ">": 18 letters fill the row) */   /* (classics, 2027-01-02: were SKIN SCREEN / SKIN ICONS) */
+        list_item(k3, sizeof k3, IC_GRID " CUSTOM ICONS", ">");
         list_item(sb, sizeof sb, IC_HEART " STATUS BARS", s_bars_on ? "ON" : "OFF");
         list_item(gc, sizeof gc, IC_CLOCK " CLOCK", clock_shown() ? "ON" : "OFF");   /* (own setting while a shell picture is used) */
         list_item(bt, sizeof bt, IC_BATT " BATTERY", !battery_shown() ? "OFF" : !s_bat_pct_on ? "ICON" : s_bat_only ? "%" : "ICON+%");
@@ -17529,10 +17636,9 @@ static void border_menu(void)
         const char *items[14]; int id[14], n = 0;
         items[n] = sh; id[n++] = 0;
         items[n] = cs; id[n++] = 4;
-        if (s_cls) {                                   /* (only the parts its skin has) */
-            if (skin_has("shell")) { items[n] = k1; id[n++] = 7; }
-            if (skin_has("screen")) { items[n] = k2; id[n++] = 8; }
-            if (cls_icon_cells((int16_t (*)[4])s_cells_tmp) && skin_has("icons")) { items[n] = k3; id[n++] = 9; }
+        if (s_cls && s_cls_info) {                     /* (the toys that have them: a screen behind dots, LCD icons or buttons) */
+            if (cls_icon_cells((int16_t (*)[4])s_cells_tmp) || cls_pad_count()) { items[n] = k3; id[n++] = 9; }
+            if (s_cls_info->kind != CLS_PMINI) { items[n] = k2; id[n++] = 8; }
         }
         items[n] = bi; id[n++] = 5;
         items[n] = sb; id[n++] = 1;
@@ -17555,9 +17661,8 @@ static void border_menu(void)
         else if (id[r] == 6) { s_food_game = !s_food_game; game_flag_save("fr", s_food_game); s_bars_redraw = true; }
         else if (id[r] == 10) { s_mistakes_on = !s_mistakes_on; game_flag_save("mi", s_mistakes_on); s_bars_redraw = true; }
         else if (id[r] == 11) { s_petline_on = !s_petline_on; game_flag_save("pl", s_petline_on); s_petline_name[0] = s_petline_age[0] = 0; s_bars_redraw = true; }
-        else if (id[r] == 7) skin_part_toggle(1);
-        else if (id[r] == 8) skin_part_toggle(2);
-        else if (id[r] == 9) skin_part_toggle(4);
+        else if (id[r] == 8) { s_title_right = "THIS GAME"; custom_pick(2); s_title_right = NULL; }
+        else if (id[r] == 9) { s_title_right = "THIS GAME"; custom_pick(1); s_title_right = NULL; }
         else battery_toggle();
     }
 }
