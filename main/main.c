@@ -16528,8 +16528,8 @@ static bool cls_ez_run(unsigned cmd, uint32_t v)
  * growth timer is known (colour Tamagotchis with an EZGROW profile: age in minutes against the game's next threshold;
  * Meets/On/Some and M!X: Param +0x1C against 60 / 1500 / 2940; Digimon Color / Pendulum Color: its own countdown). The
  * pet's values are read on the emulator task (info_job). */
-typedef struct { char lab[10][16]; char val[10][28]; int n, coin; const char *note; } InfoRows;
-static InfoRows s_info;
+typedef struct { char lab[10][16]; char val[10][28]; int n, coin, slide; const char *note; char file[RF_NAME_MAX]; } InfoRows;
+static EXT_RAM_BSS_ATTR InfoRows s_info;   /* (PSRAM: holds a 200-character file name) */
 static void info_minutes(char *o, size_t n, long m)
 {
     if (m <= 0) snprintf(o, n, "ANY MINUTE");
@@ -16548,9 +16548,12 @@ static void info_head(InfoRows *r)
 {
     r->n = 0; r->coin = -1; r->note = NULL;
     info_add(r, "GAME", "%s", s_loading_name[0] ? s_loading_name : "?");
-    char f[28]; const size_t fl = strlen(s_game_file);
-    if (fl > 24) snprintf(f, sizeof f, "%.11s..%s", s_game_file, s_game_file + fl - 11); else snprintf(f, sizeof f, "%s", s_game_file);
-    info_add(r, "FILE", "%s", f);
+    /* (2027-01-02, owner) the file's own name, whole: a long one slides on its row (info_draw) */
+    const char *real = NULL;
+    for (int i = 0; i < s_rom_count && !real; i++) if (!strcmp(s_rom_file[i], s_game_file)) real = s_rom_real[i];
+    for (int i = 0; i < s_cls_cache_n && !real; i++) if (!strcmp(s_cls_cache[i].file, s_game_file)) real = s_cls_cache[i].real;
+    snprintf(r->file, sizeof r->file, "%s", real ? real : s_game_file);
+    r->slide = r->n; info_add(r, "FILE", "%.27s", r->file);
 }
 static void info_job(void *a)                      /* emulator task */
 {
@@ -16595,7 +16598,16 @@ static void info_job(void *a)                      /* emulator task */
     if (pn.cm >= 0 && s_emu && !s_t18 && !mix_pet) r->note = "MISTAKES: THIS GROWTH STAGE";
     else if (left >= 0) r->note = "A SLEEPING PET GROWS WHEN IT WAKES";
 }
-static bool info_draw_wait(const InfoRows *r)      /* draws the rows; waits ~0.5 s; true = C/B pressed */
+static int info_over(const InfoRows *r, int *room)   /* pixels the file name is too wide by (0 = fits) */
+{
+    const int i = r->slide;
+    if (i < 0 || i >= r->n) return 0;
+    const int lw = vlcd_text_small(0, 0, r->lab[i], 2, true) + 12;
+    *room = VL - 12 - (lw + 4);
+    const int over = vlcd_text_small(0, 0, r->file, 2, true) - *room;
+    return over > 0 ? over : 0;
+}
+static void info_draw(const InfoRows *r, int off)
 {
     vlcd_clear(0);
     vlcd_title(IC_ABOUT " GAME INFO");
@@ -16608,6 +16620,12 @@ static bool info_draw_wait(const InfoRows *r)      /* draws the rows; waits ~0.5
         if (i == r->coin) { vlcd_text(11, y - 2, IC_COIN, 2); vlcd_text_small(21, y, r->lab[i], 2, false); }
         else vlcd_text_small(12, y, r->lab[i], 2, false);
         const int lw = vlcd_text_small(0, 0, r->lab[i], 2, true) + (i == r->coin ? 21 : 12);
+        if (i == r->slide) {                        /* the file name: right-aligned if it fits, else it slides */
+            int room = 0; const int over = info_over(r, &room);
+            if (over) { s_clip_l = lw + 4; s_clip_r = VL - 12; vlcd_text_small(lw + 4 - off, y, r->file, 2, false); s_clip_l = 0; s_clip_r = VL; }
+            else vlcd_text_small(VL - 12 - vlcd_text_small(0, 0, r->file, 2, true), y, r->file, 2, false);
+            continue;
+        }
         int vw = vlcd_text_small(0, 0, r->val[i], 2, true);
         const int x = VL - 12 - vw;
         vlcd_text_small(x > lw + 4 ? x : lw + 4, y, r->val[i], 2, false);
@@ -16615,14 +16633,22 @@ static bool info_draw_wait(const InfoRows *r)      /* draws the rows; waits ~0.5
     if (r->note) vlcd_text_small_center(y0 + h + 3, r->note, 1);
     vlcd_text_center(134, "C:BACK", 1);
     vlcd_clock(); vlcd_battery(); vlcd_present();
+}
+static bool info_draw_wait(const InfoRows *r)      /* draws the rows; waits ~0.5 s (redrawing while the name slides); true = C/B pressed */
+{
+    int room = 0; const int over = info_over(r, &room);
+    int shown = marq_offset(over);
+    info_draw(r, shown);
     for (int t = 0; t < 50; t++) {
         if (keys_poll() & 6) { while (keys_poll() & 6) vTaskDelay(pdMS_TO_TICKS(10)); return true; }
         vTaskDelay(pdMS_TO_TICKS(10));
+        if (over) { const int o = marq_offset(over); if (o != shown) { shown = o; info_draw(r, o); } }
     }
     return false;
 }
 static void game_info_screen(void)
 {
+    s_marq_t0 = esp_timer_get_time();
     while (1) {
         if (!emu_call(info_job, &s_info)) info_head(&s_info);
         if (info_draw_wait(&s_info)) return;
