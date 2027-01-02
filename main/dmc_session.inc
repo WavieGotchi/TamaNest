@@ -1515,6 +1515,27 @@ static void dmc_session(const char *filename)
     loading_step(85, 100);
     if (r == DMC_OK) r = dmc_resume(d, save);
     loading_finish();
+    if (r == DMC_BAD_SAVE) {
+        /* (2027-01-02, owner: "BAD DMC SAVE / FILE KEPT" and the game never started - a save of the 20th made while it ran
+         * as Ver.1) a save that does not fit this cartridge: explain, and offer a fresh start with the old file kept */
+        dmc_close(d); d = NULL;
+        tool_msg(pen ? IC_CDIGI " PENDULUM SAVE" : IC_CDIGI " DIGIMON SAVE",
+                 "THIS SAVE DOES NOT FIT THIS CARTRIDGE (IT WAS MADE WITH ANOTHER VERSION OF IT). YOU CAN START FRESH: THE OLD SAVE IS KEPT AS A .OLD FILE IN THE SAVES FOLDER.", NULL);
+        const char *ask[] = { IC_PLAY " START FRESH", IC_BACK " GO BACK" };
+        if (run_list(pen ? IC_CDIGI " PENDULUM SAVE" : IC_CDIGI " DIGIMON SAVE", ask, 2, 1) != 0) { skin_shell_free(); return; }
+        char old[176];
+        for (int k = 0; k < 100; k++) {
+            if (k) snprintf(old, sizeof old, "%s.old%d", save, k); else snprintf(old, sizeof old, "%s.old", save);
+            struct stat st_; if (stat(old, &st_) != 0) break;
+        }
+        if (rename(save, old) != 0) { skin_shell_free(); show_error("SAVE NOT MOVED", "CHECK SD CARD"); return; }
+        ESP_LOGW(TAG, "[DMC] %s did not fit this cartridge: kept as %s, starting fresh", save, old);
+        g_sd_gen++;
+        loading_begin(); loading_step(0, 100);
+        r = dmc_open(&d, path, bios, fp, dc_alloc, heap_caps_free);
+        if (r == DMC_OK) r = dmc_resume(d, save);
+        loading_finish();
+    }
     if (r != DMC_OK) { skin_shell_free();dmc_close(d); dc_error(r, pen); return; }
     dc_find_hearts(d, path, filename);
     ESP_LOGI(TAG, "[DMC] %s, %u resident blocks, %u KiB PSRAM free", filename,

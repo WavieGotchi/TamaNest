@@ -16951,36 +16951,58 @@ static bool pet_tools_menu(void)
  * SD:/screenshots/<rom>_YYYY-MM-DD_HHMMSS.bmp. */
 static uint16_t (*s_shot)[GRAM_W];                 /* copy of s_shown (PSRAM) */
 static bool s_shot_ok, s_shot_bgr, s_shot_inv;
+/* (2027-01-02, owner: screenshots and GIFs should look like the screen) Tama-Go / Friends BIG SCREEN at 512x512: icon
+ * rows 4 pixels per game pixel (as every screenshot), the 48x31 dots 10x10 each across the width (FULL's look).
+ * big_rowmap: the source row of output row Y and its across table (4 per game pixel, or the dot band's). */
+static bool s_shot_big;                            /* s_shot holds the BIG SCREEN layout */
+#define BIG_N 512
+static const uint8_t *big_rowmap(int Y, int *sy)
+{
+    static uint8_t xn[BIG_N], xb[BIG_N]; static bool made;
+    enum { SC = 10, BX0 = (BIG_N - 48 * SC) / 2, BY0 = (BIG_N - 31 * SC) / 2, BY1 = BY0 + 31 * SC };
+    if (!made) {
+        made = true;
+        for (int p = 0; p < BIG_N; p++) { xn[p] = (uint8_t)(p / 4); xb[p] = (uint8_t)(p < BX0 ? 0 : p >= BX0 + 48 * SC ? 49 : 1 + (p - BX0) / SC); }
+    }
+    const int g = Y / 4;
+    if (g < 20 || g >= 108) { *sy = g; return xn; }
+    if (Y < BY0 || Y >= BY1) { *sy = Y < BY0 ? 30 : 80; return xn; }
+    *sy = CLS_T7B_Y + (Y - BY0) / SC;
+    return xb;
+}
+static void big_expand(const uint16_t *src, uint16_t *out)   /* 128x128 BIG SCREEN picture -> BIG_N x BIG_N */
+{
+    for (int Y = 0; Y < BIG_N; Y++) {
+        int sy; const uint8_t *xt = big_rowmap(Y, &sy);
+        const uint16_t *r = src + sy * GRAM_W;
+        for (int X = 0; X < BIG_N; X++) out[Y * BIG_N + X] = r[xt[X]];
+    }
+}
 static void shot_grab(void)                        /* call while nothing is presenting */
 {
     if (!s_shot) s_shot = heap_caps_malloc(GRAM_W * GRAM_H * sizeof(uint16_t), MALLOC_CAP_SPIRAM);
     s_shot_ok = s_shot && s_shown && !s_lcd_off_shown;
     if (!s_shot_ok) return;
     memcpy(s_shot, s_shown, GRAM_W * GRAM_H * sizeof(uint16_t));
-    const bool big = s_cls && s_band0 >= 0;
-    if (big) {                                     /* (Tama-Go / Friends BIG SCREEN) back into the normal layout: dots as 2x2
-                                                    * at (16, 33), icons in rows 6.. and 101.., background from game row 30 */
-        for (int y = 0; y < GRAM_H; y++)
-            for (int x = 0; x < GRAM_W; x++) {
-                uint16_t v = s_shown[30][x];
-                if (y >= 6 && y < 26) v = s_shown[y - 6][x];
-                else if (y >= 101 && y < 121) v = s_shown[y + 7][x];
-                else if (x >= 16 && x < 112 && y >= 33 && y < 95) v = s_shown[CLS_T7B_Y + (y - 33) / 2][1 + (x - 16) / 2];
-                s_shot[y][x] = v;
-            }
-    }
+    /* (2027-01-02, owner) Tama-Go / Friends BIG SCREEN: kept in its own layout - shot_save and the GIF writer expand it
+     * (big_expand); the screen picture behind a dot is taken where that dot is on screen (s_shot_big) */
+    const bool big = s_shot_big = s_cls && s_band0 >= 0;
     if (s_cls && s_skin_scr128)                    /* classic screen picture: put the picture back in (128x128) */
         for (int i = 0; i < GRAM_W * GRAM_H; i++) {
             uint16_t *q = &s_shot[0][0] + i;
             uint16_t k = *q;
-            if (k == CLS_KEY_BG) *q = s_skin_scr128[i];
-            else if (k == CLS_KEY_GH) *q = blend565(cls_ink(), s_skin_scr128[i], 4);
-            else if (cls_ghost_key(k)) *q = blend565(cls_ink(), s_skin_scr128[i], 4 + (k - CLS_KEY_GHOST0) * 5);
+            int bi = i;                            /* (BIG SCREEN: the band's place in the screen picture) */
+            if (big && i / GRAM_W >= s_band0 && i / GRAM_W < s_band1) {
+                const int dx = i % GRAM_W, dy = i / GRAM_W - s_band0;
+                bi = ((68 + dy * 8 + 4) / 3) * GRAM_W + (dx <= 0 ? 0 : dx >= 49 ? 127 : ((dx - 1) * 8 + 4) / 3);
+            }
+            if (k == CLS_KEY_BG) *q = s_skin_scr128[bi];
+            else if (k == CLS_KEY_GH) *q = blend565(cls_ink(), s_skin_scr128[bi], 4);
+            else if (cls_ghost_key(k)) *q = blend565(cls_ink(), s_skin_scr128[bi], 4 + (k - CLS_KEY_GHOST0) * 5);
             else if (k == CLS_KEY_ION || k == CLS_KEY_IOFF) {   /* icon cell: the icon's mask (16x16, V3/Uratama 20x20) */
                 const int x = i % GRAM_W, y = i / GRAM_W;
                 int16_t cells[10][4];
                 const int nic = cls_icon_cells(cells);
-                if (big) for (int c = 0; c < nic; c++) cells[c][1] = (int16_t)(c < 5 ? 6 : 101);   /* (the normal layout's places) */
                 bool px = false;
                 for (int c = 0; c < nic; c++)
                     if (x >= cells[c][0] && x < cells[c][0] + cells[c][2] && y >= cells[c][1] && y < cells[c][1] + cells[c][3]) {
@@ -17048,23 +17070,26 @@ static bool shot_save(char *name, size_t n)
         #undef PUT32
         ok = fwrite(h, 1, OFF, f) == OFF;
         int n = 0;                                 /* output rows in buf */
-        for (int y = H / SC - 1; ok && y >= 0; y--) {   /* BMP rows go bottom-up */
-            for (int k = 0; k < SC && ok; k++) {
-                uint8_t *row = buf + (size_t)n * ROW;
-                if (k == 0 || n == 0) {           /* (a new piece cannot copy the row before it) */
-                    for (int x = 0; x < W / SC; x++) {
-                        uint16_t c = s_shot[y][x];
-                        if (s_shot_bgr) c = (uint16_t)((c >> 11) | (c & 0x07E0) | ((c & 0x1F) << 11));
-                        if (s_shot_inv) c = (uint16_t)~c;
-                        uint8_t r = (uint8_t)(((c >> 11) & 0x1F) * 255 / 31), g = (uint8_t)(((c >> 5) & 0x3F) * 255 / 63),
-                                b = (uint8_t)((c & 0x1F) * 255 / 31);
-                        for (int j = 0; j < SC; j++) { uint8_t *o = row + (x * SC + j) * 3; o[0] = b; o[1] = g; o[2] = r; }
-                    }
-                } else memcpy(row, row - ROW, ROW);
-                if (++n == rows) {
-                    ok = fwrite(buf, 1, ROW * n, f) == ROW * (size_t)n; n = 0;
-                    vTaskDelay(1);                 /* let the drawing task (same core, lower priority) run */
+        const bool big = s_shot_big && !s_dmc_active && W == BIG_N;
+        int last_sy = -1; const uint8_t *last_xt = NULL;
+        for (int Y = H - 1; ok && Y >= 0; Y--) {   /* BMP rows go bottom-up */
+            uint8_t *row = buf + (size_t)n * ROW;
+            int sy = Y / SC; const uint8_t *xt = NULL;
+            if (big) xt = big_rowmap(Y, &sy);     /* (Tama-Go / Friends BIG SCREEN) */
+            if (n && sy == last_sy && xt == last_xt) memcpy(row, row - ROW, ROW);   /* (a new piece cannot copy the row before it) */
+            else {
+                for (int X = 0; X < W; X++) {
+                    uint16_t c = s_shot[sy][xt ? xt[X] : X / SC];
+                    if (s_shot_bgr) c = (uint16_t)((c >> 11) | (c & 0x07E0) | ((c & 0x1F) << 11));
+                    if (s_shot_inv) c = (uint16_t)~c;
+                    uint8_t *o = row + X * 3;
+                    o[2] = (uint8_t)(((c >> 11) & 0x1F) * 255 / 31); o[1] = (uint8_t)(((c >> 5) & 0x3F) * 255 / 63); o[0] = (uint8_t)((c & 0x1F) * 255 / 31);
                 }
+            }
+            last_sy = sy; last_xt = xt;
+            if (++n == rows) {
+                ok = fwrite(buf, 1, ROW * n, f) == ROW * (size_t)n; n = 0;
+                vTaskDelay(1);                     /* let the drawing task (same core, lower priority) run */
             }
         }
         if (ok && n) ok = fwrite(buf, 1, ROW * n, f) == ROW * (size_t)n;
@@ -17097,6 +17122,7 @@ static size_t s_gif_room;                          /* PSRAM bytes the clip may s
 static uint16_t *s_gif_last;                       /* the picture as it was at the last frame (GRAM_W pitch) */
 static bool s_gif_bgr, s_gif_inv;
 static int s_gif_w, s_gif_h;
+static bool s_gif_big;                             /* (2027-01-02) a Tama-Go / Friends BIG SCREEN clip: written at 512x512 via big_expand */
 static char s_gif_name[64];
 /* (2026-12-30, owner: on the LCD 1.54 a big game running from memory could not record at all) frames no longer pile up in
  * PSRAM for the whole clip: they wait in a small queue (s_gif_room is its size) and a low-priority task writes them, in
@@ -17218,7 +17244,7 @@ static void gif_capture(void)                      /* display task, after a pict
     } else {
         s_gif_last = heap_caps_malloc(GRAM_W * GRAM_H * sizeof(uint16_t), MALLOC_CAP_SPIRAM);
         if (!s_gif_last) { s_gif_rec = false; s_gif_done = true; return; }
-        s_gif_bgr = s_shot_bgr; s_gif_inv = s_shot_inv;
+        s_gif_bgr = s_shot_bgr; s_gif_inv = s_shot_inv; s_gif_big = s_shot_big;
     }
     const int rw = x1 - x0 + 1, rh = y1 - y0 + 1;
     const size_t sz = sizeof(GifFr) + (size_t)rw * rh * 2;
@@ -17238,7 +17264,7 @@ static void gif_capture(void)                      /* display task, after a pict
     __atomic_thread_fence(__ATOMIC_RELEASE);
     s_gif_n++;
 }
-typedef struct { uint16_t *canvas; int next; FILE *f; } GifSrc;
+typedef struct { uint16_t *canvas; int next; FILE *f; uint16_t *big; } GifSrc;
 static const uint16_t *gif_src_get(void *ctx, int k)   /* gif_write_src: the whole picture of frame k, from GIF_SPOOL */
 {
     GifSrc *c = ctx;
@@ -17254,6 +17280,14 @@ static const uint16_t *gif_src_get(void *ctx, int k)   /* gif_write_src: the who
             if (fread(c->canvas + (h.y + y) * GRAM_W + h.x, 2, (size_t)h.w, c->f) != (size_t)h.w) return NULL;
     }
     return c->canvas;
+}
+static const uint16_t *gif_src_big(void *ctx, int k)   /* (BIG SCREEN) frame k expanded to 512x512 */
+{
+    GifSrc *c = ctx;
+    const uint16_t *f = gif_src_get(ctx, k);
+    if (!f) return NULL;
+    big_expand(f, c->big);
+    return c->big;
 }
 static void gif_progress(int pct)
 {
@@ -17274,11 +17308,14 @@ static void gif_task(void *arg)
     mkdir("/sdcard/screenshots", 0777);
     const int64_t t0 = esp_timer_get_time();
     for (int w = 0; w < 1500 && s_gif_spool_on; w++) vTaskDelay(pdMS_TO_TICKS(10));   /* (the last frames reach the card) */
-    GifSrc src = { heap_caps_calloc(GRAM_W * GRAM_H, sizeof(uint16_t), MALLOC_CAP_SPIRAM), 0, NULL };
-    const bool ok = n > 0 && src.canvas && !s_gif_spool_on && !s_gif_spool_err && s_gif_spooled >= n &&
-                    gif_write_src(path, s_gif_w, s_gif_h, GRAM_W, 4, gif_src_get, &src, d, n, s_gif_bgr, s_gif_inv, gif_progress);
+    GifSrc src = { heap_caps_calloc(GRAM_W * GRAM_H, sizeof(uint16_t), MALLOC_CAP_SPIRAM), 0, NULL, NULL };
+    const bool big = s_gif_big && !s_dmc_active;   /* (Tama-Go / Friends BIG SCREEN: 512x512, as on screen) */
+    if (big) src.big = heap_caps_malloc(BIG_N * BIG_N * sizeof(uint16_t), MALLOC_CAP_SPIRAM);
+    const bool ok = n > 0 && src.canvas && (!big || src.big) && !s_gif_spool_on && !s_gif_spool_err && s_gif_spooled >= n &&
+                    (big ? gif_write_src(path, BIG_N, BIG_N, BIG_N, 1, gif_src_big, &src, d, n, s_gif_bgr, s_gif_inv, gif_progress)
+                         : gif_write_src(path, s_gif_w, s_gif_h, GRAM_W, 4, gif_src_get, &src, d, n, s_gif_bgr, s_gif_inv, gif_progress));
     if (src.f) fclose(src.f);
-    heap_caps_free(src.canvas);
+    heap_caps_free(src.canvas); heap_caps_free(src.big);
     if (!s_gif_spool_on) remove(GIF_SPOOL);
     ESP_LOGI(TAG, "RECORD GIF %s: %s (%d frames over %.1f s, written in %lld ms)", path, ok ? "saved" : "FAILED", n,
              (s_gif_end - s_gif_t0) / 1e6, (long long)((esp_timer_get_time() - t0) / 1000));
