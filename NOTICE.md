@@ -19,7 +19,8 @@ Parts of TamaNest are based on the work of other people. Their copyright and lic
   (`components/tama_core/LICENSE-tamaemu`). The S1C33 core, the LCD (`tc_lcd.c`) and the 4U PN512 stub follow TamaEmu.
 - **Paramix Studio** by mameise, https://github.com/mameise/Paramix-Studio, GNU GPL version 3 or later: the embedded C core TamaNest started from (itself derived
   from tamaemu), and the pet-data table used by EZTOOLS and the custom status bars.
-- **DLC** (`main/dlc.c`): the store tables, record format and routing follow TamaEmu's `tools/dlc.c`.
+- **DLC** (`main/dlc.c`): the store tables, record format and routing follow TamaEmu's `tools/dlc.c`; the P's letter,
+  stamp card and connection recipe stores and the iD L letter and happy mail stores follow Paramix Studio 1.7.6 (mameise).
 - Changes for TamaNest: the generated threaded interpreter (`gen_turbo.py` -> `tc_turbo.c`), native graphics and
   drawing routines (`tc_hle.c`), timing, audio, save and flash-page handling, and the ESP32-S3 host (`main/`).
 
@@ -144,6 +145,9 @@ Parts of TamaNest are based on the work of other people. Their copyright and lic
   `main/mix_now.c`, `main/mix_air.c`, `main/t18_nest_stream.h`), and the Digivice Color Evolution emulator (D-3,
   D-Ark, Digivice 25th; `components/dmc/digivice*`, `main/digivice_*`, `main/tamagezi_audio.inc`; GNU GPL version 3 or
   later, using the unSP CPU code above). The Digivice is in the source but not switched on in release builds yet.
+  Their R104-R105 work: the Digimon Color 20th edition (both partners, its extended saves, Digimon Bank, Digidex and
+  backups, its connection modes; `components/dmc/bank20.inc` and their changes in `components/dmc`, `main/digi_*.inc`,
+  `main/dmc_online.*`, `main/dmc_session.inc`) and the recognition of Digimon cartridges by their native dispatch layout.
 
 ## Fonts
 

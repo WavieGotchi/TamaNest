@@ -1,3 +1,62 @@
+# TamaNest 1.24.0
+
+## Thank you, Rurounik
+
+Digimon Color 20th support and the new way of recognising Digimon cartridges are Rurounik's work. Thank you!
+
+## New
+
+- **Digimon Color 20th:** the English 20th edition runs, with both partners, its own Digimon Bank and Digidex, its eight
+  built-in backups and its Single, Tag, Other and Copy connections.
+- **Patched and modded Digimon Color and Pendulum Color cartridges** now run as the version they are built on. For
+  example, patched Pendulum Colors that would not open before now start.
+- **Bigger Tama-Go and Friends screen:** the screen now fills the width of the game area (inside the same box, at every
+  SIZE), with the icon rows moved to the top and bottom edges. Screenshots and GIFs show it the same way.
+- **CUSTOM ICONS and CUSTOM BACKGROUND for the classic toys:** quick menu > SHELL, chosen per game and shown live, like
+  CUSTOM SHELLS. Put PNG pictures in `skins/CUSTOM ICONS/` and `skins/CUSTOM BACKGROUNDS/`. Tama-Go and Friends take an
+  icons picture too: a row of icons, or a square picture of the whole screen with each icon where it shows. Your old
+  `skins/<game>/` pictures are moved into the new folders automatically, and each game keeps its choice. NestManager's
+  SHELLS tab has SHELLS, ICONS and BACKGROUNDS.
+- **Settings backup:** your TamaNest settings are kept on the SD card too. After a reinstall that erased the device,
+  TamaNest offers to put them back (also SETTINGS > BACKUPS > TAMANEST SETTINGS).
+- **BACKUPS > GAME SAVES:** keep the daily save backups for 7 days, 30 days, only the last one, or all of them.
+- **GAME INFO** in every game: the game's name and file, and the time to the next growth where TamaNest knows it
+  (including Digimon Color and Pendulum Color).
+- **SETTINGS > CONTROLS:** open the quick menu with A or C, and choose the QUICK QUIT key (A, C or off).
+- **SETTINGS > EZTOOLS ON/OFF** hides EZTOOLS from the quick menu.
+- **Wi-Fi:** up to three saved networks (SETTINGS > WI-FI); TamaNest tries them in turn, the last one that worked first.
+- **LCD EFFECT on the classic toys** (quick menu > PICTURE), with or without a custom background.
+- **A faint outline round the border clock and battery**, so they stand out on any shell.
+- **P's letters, stamp cards and connection recipes, and iD L letters and happy mail** can be added as DLC.
+- **Pride, trans and Palestinian flags** in the UPDATE screens.
+
+## Better
+
+- **Game lists open much faster**, also the first time after switching on.
+- **Over-long names slide** on the highlighted row instead of being cut (menus, and the file name in GAME INFO).
+- **LCD GAPS** is now on by default for the classic toys (GHOSTING stays off).
+- **Games saved while asleep wake up when loaded:** Meets/On/Some and Digimon Color / Pendulum Color now do this too.
+- **A Digimon save that does not fit its cartridge** (made with another version of it) no longer stops the game: TamaNest
+  offers to start fresh and keeps the old save as a .old file.
+
+## Fixes
+
+- **4U/4U+ Bluetooth** (the app link and Touch Spot cards) would not start in 1.23.0. Fixed.
+- **Settings stopped being saved** on devices with many games, because their storage filled up. Picture choices now take
+  much less room, and TamaNest tells you once if a setting could not be saved.
+- **The screen sometimes lit up by itself** in colour Tamagotchis (the game's regular battery check). It stays dark now.
+- **GAME SPEED** could keep the screen on, or wake it, at high speeds (P's).
+- **Umino:** the polar bear always left; its tap sensor now works.
+- **EZGOTCHI** allows up to 99999 points on Meets/On/Some and M!X.
+- **D-Power and Pocket Pikachu** now count steps while the screen is off.
+- **Lists** no longer lose their last row behind the screen's rounded corner.
+
+## Known issues
+
+- **Umino** has not been tested in play since its tap fix (its event is random).
+- **RECORD GIF** and **PINK POOP** can still say there is not enough memory in a big game running from memory (for
+  example some M!X editions). Pin the game in SETTINGS > ROMS > FAST LOAD.
+
 # TamaNest 1.23.0
 
 ## Thank you, Rurounik

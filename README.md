@@ -44,7 +44,7 @@ their radios (no Wi-Fi network needed).
 
 | Toy | Notes |
 |---|---|
-| Digimon Color (Digital Monster Color), Pendulum Color (incl. Ver. 8 and 9) | Status bars with the hearts from your own ROM, the shell, LCD effects and screenshots like the other games. DIGIMON BANK (quick menu): keep Digimon on the SD card and swap them with the one on your cartridge, with a Digidex. EZTOOLS: EZCARE (meters full, calls cancelled, sickness cured), EZMISTAKE and EZGROW. MISTAKES under the picture, POOP (quick menu > GAME: NORMAL, PINK or RAINBOW). Online battles with a friend over Wi-Fi (see Online play). Pendulum Color: shake the device for the pendulum (motion sensor). Battles with a second TamaNest (both on the same TamaNest version) |
+| Digimon Color (Digital Monster Color, incl. the English 20th edition with both partners), Pendulum Color (incl. Ver. 8 and 9) | Patched and modded cartridges run as the version they are built on. Status bars with the hearts from your own ROM, the shell, LCD effects and screenshots like the other games. DIGIMON BANK (quick menu): keep Digimon on the SD card and swap them with the one on your cartridge, with a Digidex. EZTOOLS: EZCARE (meters full, calls cancelled, sickness cured), EZMISTAKE and EZGROW. MISTAKES under the picture, POOP (quick menu > GAME: NORMAL, PINK or RAINBOW). Online battles with a friend over Wi-Fi (see Online play). Pendulum Color: shake the device for the pendulum (motion sensor). Battles with a second TamaNest (both on the same TamaNest version) |
 
 Each game ROM is a `.bin` in `roms/` like the other games. The toy's own internal ROM (BIOS) is needed too, in a `bios/`
 folder on the card: `bios/internal_rom_221017A.bin` for the Digimon Color and `bios/internal_rom_231024A.bin` for the
@@ -69,8 +69,8 @@ fan-made Ver.6 is listed as DMC VER.6.
 | Digimon D-Tector (US v2) (beta) | Walk with the device to count steps (motion sensor). Touch the left half of the screen for the light sensor, the right half for the trigger. The step counter, light sensor and trigger were reworked in 1.6.0 and are still untested |
 | Tamagotchi Connection V3 | |
 | Ura Jinsei Enjoi! Tamagotchi Plus (Uratama) | |
-| Tamagotchi Friends | Friends link: in the game's connection menu (EXCHANGE, BFF, VISIT, SPECIAL) TamaNest shows a list instead of the radio: meet a new friend or one you have met before. No second toy needed. Quick menu > GAME > BUMP LIMIT lifts the daily limit |
-| Tamagotchi Tama-Go | Figures: put your figure dumps in `dlc/TAMAGO/`, then quick menu > DLC |
+| Tamagotchi Friends | The screen fills the width of the game area, icons above and below. Friends link: in the game's connection menu (EXCHANGE, BFF, VISIT, SPECIAL) TamaNest shows a list instead of the radio: meet a new friend or one you have met before. No second toy needed. Quick menu > GAME > BUMP LIMIT lifts the daily limit |
+| Tamagotchi Tama-Go | The screen fills the width of the game area, icons above and below. Figures: put your figure dumps in `dlc/TAMAGO/`, then quick menu > DLC |
 | Digimon D-Power (EU 1.01) (beta) | Walk with the device to count steps (motion sensor). Touch the top, bottom, left or right of the screen for its arrow buttons. When it asks for a card, swipe down from the top of the screen |
 | Pokémon Breeder mini (English) (beta) | Left key = A, middle key = B, right key = C; touch near an edge of the screen for the D-pad. Put the Pokémon mini BIOS (`.min`, 4 KB) in `roms/` too; without it PokeMini's free BIOS is used |
 | Pocket Pikachu (beta) | A, B and C are its A, B and START keys; touch near an edge of the screen for its D-pad, the middle for SELECT. Walk with the device to count steps (motion sensor). The toy itself reads its buttons only about twice a second, so its reactions are slow; TamaNest holds a quick tap until the toy has read it |
@@ -318,7 +318,7 @@ TamaNest is free software under the **GNU GPL-3.0**.
   **PokeMini** by JustBurn (GPL-3.0), through Rurounik's port.
 - Digimon Color / Pendulum Color core: **Fakonov**'s GPCE4 emulator (GPL-2.0 or later, after **MAME**), ported to
   TamaNest by **Rurounik**.
-- Thanks to **Rurounik** for the Tamagotchi M!X, the Digimon Color and Pendulum Color, the links between two TamaNests (M!X,
+- Thanks to **Rurounik** for the Tamagotchi M!X, the Digimon Color and Pendulum Color (and the Digimon Color 20th), the links between two TamaNests (M!X,
   Meets/On, Digimon Color), online play and its relay server, the classic toys and their extras (Uratama, Santaclautchi and Devilgotchi, the D-Power, the Pokémon mini port, English patch
   support, Digimon battles and their English-patch pictures, Tama-Go figures, Friends Bump and the Friends link, the
   TONE modes, the classic palettes, case taps, the Connection V3 restart, the D-Tector's step counter and touch
