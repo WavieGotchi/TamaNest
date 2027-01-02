@@ -405,8 +405,8 @@ static uint16_t s_pstart[GRAM_W + 1];             /* first panel pixel of each g
 /* (2027-01-02, Tama-Go / Friends BIG SCREEN) the picture's rows can scale differently from its columns: s_srcy / s_edgey /
  * s_pstarty map panel rows to game rows, and game rows s_band0 .. s_band1-1 (the dot band) use the across table s_srcx2 /
  * s_edge2 / s_pstart2. Without BIG SCREEN they are copies of s_srcx (the game square is square) and the band is empty. */
-static uint8_t s_srcy[480], s_edgey[480], s_srcx2[480], s_edge2[480];
-static uint16_t s_pstarty[GRAM_W + 1], s_pstart2[GRAM_W + 1];
+EXT_RAM_BSS_ATTR static uint8_t s_srcy[480], s_edgey[480], s_srcx2[480], s_edge2[480];   /* (PSRAM: read once per row / only Tama-Go rows) */
+EXT_RAM_BSS_ATTR static uint16_t s_pstarty[GRAM_W + 1], s_pstart2[GRAM_W + 1];
 static int s_band0 = -1, s_band1 = -1, s_bx0, s_bx1, s_by0, s_by1;   /* band game rows; the dots' panel columns / rows */
 #define ROW_XT(sy) ((sy) >= s_band0 && (sy) < s_band1 ? s_srcx2 : s_srcx)
 #define ROW_PS(sy) ((sy) >= s_band0 && (sy) < s_band1 ? s_pstart2 : s_pstart)
@@ -1823,7 +1823,7 @@ static char s_shell_file[112];                     /* this game's chosen picture
  * read once when the old folders are moved.) */
 #define ICONS_ROOT "/sdcard/skins/CUSTOM ICONS"
 #define BACKS_ROOT "/sdcard/skins/CUSTOM BACKGROUNDS"
-static char s_icon_file[112], s_back_file[112];   /* this classic's CUSTOM ICONS / CUSTOM BACKGROUND ("" = none) */
+EXT_RAM_BSS_ATTR static char s_icon_file[112], s_back_file[112];   /* this classic's CUSTOM ICONS / CUSTOM BACKGROUND ("" = none) */
 static bool s_skin_pick;                           /* a picker set them: skin_classic_load keeps them (no NVS read) */
 static bool s_skin_pad_ok;                         /* Yasashii: its CUSTOM ICONS picture (the buttons) is in use */
 static bool s_shell_custom, s_prep_custom;          /* s_shell_img is that picture / the picture being read is one */
@@ -16958,7 +16958,7 @@ static bool s_shot_big;                            /* s_shot holds the BIG SCREE
 #define BIG_N 512
 static const uint8_t *big_rowmap(int Y, int *sy)
 {
-    static uint8_t xn[BIG_N], xb[BIG_N]; static bool made;
+    EXT_RAM_BSS_ATTR static uint8_t xn[BIG_N], xb[BIG_N]; static bool made;
     enum { SC = 10, BX0 = (BIG_N - 48 * SC) / 2, BY0 = (BIG_N - 31 * SC) / 2, BY1 = BY0 + 31 * SC };
     if (!made) {
         made = true;
@@ -18410,7 +18410,7 @@ static char s_wifi_ssid[33], s_wifi_pass[65], s_upd_url[128];
 /* (2027-01-02, Discord: someone moves between two places every day) up to WIFI_SAVED networks: slot 0 = "ssid"/"pass" (the
  * last one that worked, tried first), slots 1.. = "ssid1"/"pass1", "ssid2"/"pass2". A new network goes to the front. */
 #define WIFI_SAVED 3
-static char s_wifi_alt[WIFI_SAVED - 1][33], s_wifi_altp[WIFI_SAVED - 1][65];
+EXT_RAM_BSS_ATTR static char s_wifi_alt[WIFI_SAVED - 1][33], s_wifi_altp[WIFI_SAVED - 1][65];
 static void wifi_creds_load(void)
 {
     nvs_handle_t nvs;
