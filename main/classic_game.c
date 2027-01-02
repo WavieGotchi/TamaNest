@@ -1542,6 +1542,7 @@ static bool gpl_picture(uint16_t *pic)
 /* mameise's 20x20 icons (Paramix Studio, GPL-3.0; classic/paramix_icons.h), five above and five below the picture,
  * spread over the 128 px like Paramix's icon_x(). Level v: 3 = full ink, 1..2 = lighter shades, 0 = off (faint). */
 #define PX_IX(k) (((k) % 5) * 128 / 5 + 2)
+#define T7B_Y CLS_T7B_Y
 static void px_icon(uint16_t *pic, const uint32_t *art, int ox, int oy, int v)
 {
     for (int y = 0; y < 20; y++) {
@@ -1606,6 +1607,13 @@ static bool v3_picture(uint16_t *pic)
  * y 33..94), five icons above and five below like the v3 (mameise's icons: CLS_PX_TAMAGO / _FRIENDS, in the T7
  * core's icon order). Shade 0 = off (faint), 1..3 = light grey .. full ink. */
 static uint8_t s_tpix[48 * 31 + 10];
+/* (2027-01-02, Discord: Rheatheylia) BIG SCREEN: the 48x31 dots fill the width at a whole number of panel pixels each
+ * (8 at PERFECT, 10 at FULL) and the icon rows move to the top and bottom edges. The dots are drawn one game pixel each
+ * in a band of the picture (rows T7B_Y .. +30, x 1..48; 0 and 49 are the margins) that main.c scales on its own (size_tables); the icons sit in
+ * rows 0..19 and 108..127, which keep the normal scale. Screenshots and GIFs rearrange it into the normal layout (main.c). */
+static bool s_t7_big;
+void cls_set_t7_big(bool on) { if (on != s_t7_big) { s_t7_big = on; s_force = true; } }
+bool cls_t7_big(void) { return s_t7 && s_t7_big; }
 static bool t7_picture(uint16_t *pic)
 {
     uint8_t cur[sizeof s_tpix];
@@ -1616,13 +1624,20 @@ static bool t7_picture(uint16_t *pic)
     if (s_keyed) for (int i = 0; i < 128 * 128; i++) pic[i] = CLS_KEY_BG;
     else if (s_sk_bg) memcpy(pic, s_sk_bg, 128 * 128 * 2);
     else for (int i = 0; i < 128 * 128; i++) pic[i] = PAPER;
+    const bool big = s_t7_big;
+    if (big) {
+        grid_set(1, T7B_Y, 1, 48, 31, 35);
+        for (int y = 0; y < 31; y++)
+            for (int x = 0; x < 48; x++) dot_cell(pic, 1 + x, T7B_Y + y, 1, cur[y * 48 + x], y * 48 + x, true);
+    } else {
     grid_set(16, 33, 2, 48, 31, 35);               /* (the cells touch: the line shows 55% of the background) */
     for (int y = 0; y < 31; y++)
         for (int x = 0; x < 48; x++) dot_cell(pic, 16 + x * 2, 33 + y * 2, 2, cur[y * 48 + x], y * 48 + x, true);
+    }
     const uint32_t (*art)[20] = s_ci->size == 786432 ? CLS_PX_FRIENDS : CLS_PX_TAMAGO;
     const bool skin = s_sk_has_icons20 && !s_sk_icons_off;   /* (2027-01-02, Discord) the player's icons.png, as the V3 */
     for (int k = 0; k < 10; k++) {
-        const int ox = PX_IX(k), oy = k < 5 ? 6 : 101;
+        const int ox = PX_IX(k), oy = k < 5 ? (big ? 0 : 6) : (big ? 108 : 101);
         if (skin && s_keyed) {                   /* the caller draws the icon at the panel's resolution */
             for (int y = oy; y < oy + 20 && y < 128; y++)
                 for (int x = ox; x < ox + 20 && x < 128; x++) pic[y * 128 + x] = cur[48 * 31 + k] ? CLS_KEY_ION : CLS_KEY_IOFF;
@@ -1700,7 +1715,7 @@ int cls_icon_cells(int16_t (*cell)[4])
         return 10;
     }
     if (s_t7) {                                  /* Tama-Go / Friends (2027-01-02): 2 rows of 5, 20x20, above and below the dots */
-        for (int k = 0; k < 10; k++) { cell[k][0] = (int16_t)PX_IX(k); cell[k][1] = (int16_t)(k < 5 ? 6 : 101); cell[k][2] = cell[k][3] = 20; }
+        for (int k = 0; k < 10; k++) { cell[k][0] = (int16_t)PX_IX(k); cell[k][1] = (int16_t)(k < 5 ? (s_t7_big ? 0 : 6) : (s_t7_big ? 108 : 101)); cell[k][2] = cell[k][3] = 20; }
         return 10;
     }
     if ((s_c && s_ci && s_ci->kind != CLS_YAS) || s_dv) {   /* E0C6200 toys, Devilgotchi: 2 rows of 4, 16x16 */

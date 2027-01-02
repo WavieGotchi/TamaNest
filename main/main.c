@@ -402,6 +402,15 @@ static int s_size_q = 12;                         /* SIZE: game scale in quarter
 static int s_area, s_ax;                          /* game area width/height on the panel and its left/top edge */
 static uint8_t s_srcx[480], s_edge[480];          /* panel pixel -> game pixel; 1 = last panel pixel of a game pixel (LCD grid) */
 static uint16_t s_pstart[GRAM_W + 1];             /* first panel pixel of each game pixel */
+/* (2027-01-02, Tama-Go / Friends BIG SCREEN) the picture's rows can scale differently from its columns: s_srcy / s_edgey /
+ * s_pstarty map panel rows to game rows, and game rows s_band0 .. s_band1-1 (the dot band) use the across table s_srcx2 /
+ * s_edge2 / s_pstart2. Without BIG SCREEN they are copies of s_srcx (the game square is square) and the band is empty. */
+static uint8_t s_srcy[480], s_edgey[480], s_srcx2[480], s_edge2[480];
+static uint16_t s_pstarty[GRAM_W + 1], s_pstart2[GRAM_W + 1];
+static int s_band0 = -1, s_band1 = -1, s_bx0, s_bx1, s_by0, s_by1;   /* band game rows; the dots' panel columns / rows */
+#define ROW_XT(sy) ((sy) >= s_band0 && (sy) < s_band1 ? s_srcx2 : s_srcx)
+#define ROW_PS(sy) ((sy) >= s_band0 && (sy) < s_band1 ? s_pstart2 : s_pstart)
+#define ROW_ED(sy) ((sy) >= s_band0 && (sy) < s_band1 ? s_edge2 : s_edge)
 static bool s_cls;                                 /* (declared again below with its note) */
 static void size_tables(void)
 {
@@ -416,6 +425,28 @@ static void size_tables(void)
     for (int p = 0; p < s_area; p++) s_srcx[p] = (uint8_t)(p * GRAM_W / s_area);
     for (int p = 0; p < s_area; p++) s_edge[p] = (p + 1 == s_area) || s_srcx[p + 1] != s_srcx[p];
     for (int sx = 0, p = 0; sx <= GRAM_W; sx++) { while (p < s_area && s_srcx[p] < sx) p++; s_pstart[sx] = (uint16_t)p; }
+    memcpy(s_srcy, s_srcx, sizeof s_srcy); memcpy(s_edgey, s_edge, sizeof s_edgey); memcpy(s_pstarty, s_pstart, sizeof s_pstarty);
+    memcpy(s_srcx2, s_srcx, sizeof s_srcx2); memcpy(s_edge2, s_edge, sizeof s_edge2); memcpy(s_pstart2, s_pstart, sizeof s_pstart2);
+    s_band0 = s_band1 = -1;
+    if (s_cls && cls_t7_big()) {
+        /* Tama-Go / Friends BIG SCREEN: 48x31 dots at sc panel pixels each (PERFECT 8, LARGE 9, FULL 10, SMALL 5),
+         * centred; icon rows 0..19 and 108..127 at the normal scale; the rows between show the background (game rows
+         * 30 and 80, which hold nothing) */
+        const int sc = s_area >= 480 ? 10 : s_area >= 448 ? 9 : s_area >= 384 ? 8 : s_area / 48;
+        s_bx0 = (s_area - 48 * sc) / 2; s_bx1 = s_bx0 + 48 * sc; s_by0 = (s_area - 31 * sc) / 2; s_by1 = s_by0 + 31 * sc;
+        for (int p = 0; p < s_area; p++) {
+            const int g = p * GRAM_W / s_area;        /* (the normal scale) */
+            s_srcy[p] = (uint8_t)(g < 20 || g >= 108 ? g : p < s_by0 ? 30 : p >= s_by1 ? 80 : CLS_T7B_Y + (p - s_by0) / sc);
+            s_srcx2[p] = (uint8_t)(p < s_bx0 ? 0 : p >= s_bx1 ? 49 : 1 + (p - s_bx0) / sc);   /* (dots in columns 1..48; 0 / 49: background) */
+        }
+        for (int p = 0; p < s_area; p++) {
+            s_edgey[p] = (p + 1 == s_area) || s_srcy[p + 1] != s_srcy[p];
+            s_edge2[p] = (p + 1 == s_area) || s_srcx2[p + 1] != s_srcx2[p];
+        }
+        for (int sx = 0, p = 0; sx <= GRAM_W; sx++) { while (p < s_area && s_srcy[p] < sx) p++; s_pstarty[sx] = (uint16_t)p; }
+        for (int sx = 0; sx <= GRAM_W; sx++) s_pstart2[sx] = (uint16_t)(sx == 0 ? 0 : sx <= 49 ? s_bx0 + (sx - 1) * sc : s_area);
+        s_band0 = CLS_T7B_Y; s_band1 = CLS_T7B_Y + 31;
+    }
 }
 static bool s_shell_on = true;                    /* SHELL: coloured border around the game */
 static bool s_battery_on = true;                  /* BATTERY: indicator during play */
@@ -3482,14 +3513,14 @@ static inline uint16_t r02_lcd_mask(uint16_t c, unsigned ex, unsigned ey, int mo
 }
 /* (2027-01-02, Discord) the classic toys get the LCD EFFECT too, with or without a screen picture: the pattern is put
  * on their finished panel rows (both their drawing paths; pixels byte-swapped). mode 1 STRIPE, 2 MATRIX, 3 GRID. */
-static void cls_fx_row(uint16_t *line, int x0, int w, int sy, int py, int mode, int strength)
+static void cls_fx_row(uint16_t *line, int x0, int w, int sy, int py, int mode, int strength, const uint8_t *xt, const uint16_t *ps)
 {
     if (!mode) return;
     static const uint8_t GK[3] = { 13, 11, 9 };   /* GRID: the edge line's brightness in sixteenths, as the colour games */
     if (strength < 1) strength = 1; else if (strength > 3) strength = 3;
-    const unsigned dimy = py - s_pstart[sy] == s_pstart[sy + 1] - s_pstart[sy] - 1;
+    const unsigned dimy = py - s_pstarty[sy] == s_pstarty[sy + 1] - s_pstarty[sy] - 1;   /* (xt / ps: the row's across tables, BIG SCREEN) */
     for (int p = x0; p < x0 + w; p++) {
-        const int sx = s_srcx[p], wx = s_pstart[sx + 1] - s_pstart[sx], pos = p - s_pstart[sx];
+        const int sx = xt[p], wx = ps[sx + 1] - ps[sx], pos = p - ps[sx];
         const unsigned dimx = pos == wx - 1;
         uint16_t c = __builtin_bswap16(line[p]);
         if (mode == 1) { if (pos != 0 && pos != wx - 1) continue; c = r02_lcd_mask(c, pos == 0, 0, 1, strength); }
@@ -3690,7 +3721,8 @@ static void game_present(void)
     /* 2. panel rectangle (the panel wants even start and end coordinates). The game area is s_area square
      * at (s_ax, s_ax); s_srcx / s_edge map panel pixels to game pixels (3x, or 3.25x..3.75x with mixed widths). */
     int X0 = (s_ax + s_pstart[x0]) & ~1, X1 = (s_ax + s_pstart[x1 + 1] + 1) & ~1;
-    int Y0 = (s_ax + s_pstart[y0]) & ~1, Y1 = (s_ax + s_pstart[y1 + 1] + 1) & ~1;
+    int Y0 = (s_ax + s_pstarty[y0]) & ~1, Y1 = (s_ax + s_pstarty[y1 + 1] + 1) & ~1;
+    if (s_band0 >= 0 && y1 >= s_band0 && y0 < s_band1) { X0 = s_ax; X1 = s_ax + s_area; }   /* (BIG SCREEN: the dots span the width) */
     if (filter4x) {
         X0 = s_ax + x0 * 4 - crop; X1 = s_ax + (x1 + 1) * 4 - crop;
         Y0 = s_ax + y0 * 4 - crop; Y1 = s_ax + (y1 + 1) * 4 - crop;
@@ -3725,7 +3757,13 @@ static void game_present(void)
     bool gaps = false;
     if (s_cls) {
         int ox, oy, pg, gw, gh;
-        if (cls_dot_grid(&ox, &oy, &pg, &gw, &gh, &gapa) && pg > 1) {
+        if (cls_dot_grid(&ox, &oy, &pg, &gw, &gh, &gapa) && pg == 1 && s_band0 >= 0) {   /* (BIG SCREEN: one game pixel a dot) */
+            gaps = true; gx0 = s_bx0; gx1 = s_bx1; gy0 = s_by0; gy1 = s_by1;
+            for (int q = 0; q < s_area; q++) {
+                gapx[q] = q >= s_bx0 && q < s_bx1 && s_edge2[q];
+                gapy[q] = q >= s_by0 && q < s_by1 && s_edgey[q];
+            }
+        } else if (cls_dot_grid(&ox, &oy, &pg, &gw, &gh, &gapa) && pg > 1) {
             gaps = true; gx0 = gy0 = s_area; gx1 = gy1 = 0;
             for (int q = 0; q < s_area; q++) {
                 const int g = s_srcx[q];
@@ -3750,7 +3788,7 @@ static void game_present(void)
         uint16_t *o = sb;
         for (int yy = Y; yy < Ye; yy++) {
             int py = yy - s_ax;
-            int sy = s_srcx[py];
+            int sy = s_srcy[py];
             if (filter4x) {
                 sy = (py + crop) / 4;
                 if (sy != built) {
@@ -3785,23 +3823,25 @@ static void game_present(void)
                 /* lit segments cast a faint shadow on the print behind the LCD (as BrickEmuPy draws it):
                  * 10% darker, SH panel pixels down and right (4 at 3x) */
                 const int SH = (4 * s_area + 192) / 384;
-                const uint16_t *ssrc = py >= SH ? s_shown[s_srcx[py - SH]] : NULL;
+                const int ssy = py >= SH ? s_srcy[py - SH] : 0;
+                const uint16_t *ssrc = py >= SH ? s_shown[ssy] : NULL;
+                const uint8_t *XT = ROW_XT(sy), *XTS = ROW_XT(ssy); const uint16_t *PS = ROW_PS(sy), *PSS = ROW_PS(ssy);   /* (BIG SCREEN) */
                 const uint8_t *sicm = py >= SH && s_skin_icm ? s_skin_icm + (py - SH) * s_area : NULL;
                 const uint16_t INKC = cls_ink();
                 uint16_t inkp = fx ? s_col_lut[INKC] : INKC; inkp = (uint16_t)((inkp >> 8) | (inkp << 8));
                 /* (2026-12-13, faster: a Digimon scroll redraws ~75,000 panel pixels per picture) rows without icon
                  * cells: one decision per game pixel, its run of panel pixels copied from the ready-made picture rows;
                  * then the shadows only where a lit dot falls. Gives the same pixels as the loop below. */
-                const int g0 = s_srcx[lx0], g1 = s_srcx[lx0 + w - 1], gs0 = s_srcx[lx0 > SH ? lx0 - SH : 0];
+                const int g0 = XT[lx0], g1 = XT[lx0 + w - 1], gs0 = XTS[lx0 > SH ? lx0 - SH : 0], gs1 = XTS[lx0 + w - 1];
                 bool icons = false;
                 for (int g = g0; g <= g1 && !icons; g++) icons = src[g] == CLS_KEY_ION || src[g] == CLS_KEY_IOFF;
-                if (ssrc) for (int g = gs0; g <= g1 && !icons; g++) icons = ssrc[g] == CLS_KEY_ION || ssrc[g] == CLS_KEY_IOFF;
+                if (ssrc) for (int g = gs0; g <= gs1 && !icons; g++) icons = ssrc[g] == CLS_KEY_ION || ssrc[g] == CLS_KEY_IOFF;
                 if (!icons) {
                     const int pe = lx0 + w;
                     for (int g = g0, p = lx0; g <= g1; g++) {
                         const uint16_t k = src[g];
                         while (g < g1 && src[g + 1] == k) g++;    /* a stretch of the same kind: one copy */
-                        int e = s_pstart[g + 1]; if (e > pe) e = pe;
+                        int e = PS[g + 1]; if (e > pe) e = pe;
                         if (k == INKC) for (int q = p; q < e; q++) lineN[q] = inkp;
                         else if (k == CLS_KEY_BG) memcpy(lineN + p, bgl + p, (size_t)(e - p) * 2);
                         else if (k == CLS_KEY_GH) memcpy(lineN + p, ghl + p, (size_t)(e - p) * 2);
@@ -3809,13 +3849,13 @@ static void game_present(void)
                         else { uint16_t c = fx ? s_col_lut[k] : k; c = (uint16_t)((c >> 8) | (c << 8)); for (int q = p; q < e; q++) lineN[q] = c; }
                         p = e;
                     }
-                    if (ssrc) for (int g = gs0; g <= g1; g++) {
+                    if (ssrc) for (int g = gs0; g <= gs1; g++) {
                         if (ssrc[g] != INKC) continue;
-                        int q = s_pstart[g] + SH, e = s_pstart[g + 1] + SH;
+                        int q = PSS[g] + SH, e = PSS[g + 1] + SH;
                         if (q < lx0) q = lx0;
                         if (e > pe) e = pe;
                         for (; q < e; q++) {
-                            const uint16_t k = src[s_srcx[q]];
+                            const uint16_t k = src[XT[q]];
                             if (k != CLS_KEY_BG && k != CLS_KEY_GH && !cls_ghost_key(k)) continue;
                             uint16_t c = (uint16_t)((lineN[q] >> 8) | (lineN[q] << 8));
                             c = mixa565(0, c, 26);
@@ -3824,7 +3864,7 @@ static void game_present(void)
                     }
                     if (gaps && py >= gy0 && py < gy1)
                         cls_gap_line(lineN, lx0 > gx0 ? lx0 : gx0, pe < gx1 ? pe : gx1, gapx, gapy[py], bgl, 0, gapa);
-                    cls_fx_row(lineN, lx0, w, sy, py, cls_fx, filter_strength);
+                    cls_fx_row(lineN, lx0, w, sy, py, cls_fx, filter_strength, ROW_XT(sy), ROW_PS(sy));
                     if (s_pad_spr) pad_overlay(yy, lineN, lx0, w);
                     memcpy(o, lineN + lx0, (size_t)w * 2);
                     o += w;
@@ -3832,7 +3872,7 @@ static void game_present(void)
                     continue;
                 }
                 for (int p = lx0; p < lx0 + w; p++) {
-                    const uint16_t k = src[s_srcx[p]];
+                    const uint16_t k = src[XT[p]];
                     uint16_t out; int a = 0;
                     if (k == INKC) { lineN[p] = inkp; continue; }
                     if (k == CLS_KEY_BG) out = bgl[p];
@@ -3849,7 +3889,7 @@ static void game_present(void)
                         }
                     } else { uint16_t c = fx ? s_col_lut[k] : k; lineN[p] = (uint16_t)((c >> 8) | (c << 8)); continue; }
                     if (ssrc && p >= SH && a < 255) {        /* shadow from the pixel up-left */
-                        const uint16_t sk = ssrc[s_srcx[p - SH]];
+                        const uint16_t sk = ssrc[XTS[p - SH]];
                         const int ink = sk == INKC ? 255 : sk == CLS_KEY_ION && sicm ? sicm[p - SH] : 0;
                         if (ink) {
                             uint16_t c = (uint16_t)((out >> 8) | (out << 8));
@@ -3861,7 +3901,7 @@ static void game_present(void)
                 }
                 if (gaps && py >= gy0 && py < gy1)
                     cls_gap_line(lineN, lx0 > gx0 ? lx0 : gx0, lx0 + w < gx1 ? lx0 + w : gx1, gapx, gapy[py], bgl, 0, gapa);
-                cls_fx_row(lineN, lx0, w, sy, py, cls_fx, filter_strength);
+                cls_fx_row(lineN, lx0, w, sy, py, cls_fx, filter_strength, ROW_XT(sy), ROW_PS(sy));
                 if (s_pad_spr) pad_overlay(yy, lineN, lx0, w);   /* Yasashii's buttons reaching into the game */
                 memcpy(o, lineN + lx0, (size_t)w * 2);
                 o += w;
@@ -3873,20 +3913,22 @@ static void game_present(void)
                             * screen picture took the path above and never gets here, so no double shadow.) */
                 const int SH = (4 * s_area + 192) / 384;
                 const uint16_t INKC = cls_ink();
-                const uint16_t *src = s_shown[sy], *ssrc = py >= SH ? s_shown[s_srcx[py - SH]] : NULL;
+                const int ssy = py >= SH ? s_srcy[py - SH] : 0;
+                const uint16_t *src = s_shown[sy], *ssrc = py >= SH ? s_shown[ssy] : NULL;
+                const uint8_t *XT = ROW_XT(sy), *XTS = ROW_XT(ssy);   /* (BIG SCREEN) */
                 const bool grow = gaps && py >= gy0 && py < gy1, gline = grow && gapy[py];
                 const uint16_t PAPERC = cls_paper();
                 for (int p = lx0; p < lx0 + w; p++) {
-                    uint16_t k = src[s_srcx[p]];
+                    uint16_t k = src[XT[p]];
                     if (grow && p >= gx0 && p < gx1 && (gline || gapx[p])) k = gapa >= 64 ? PAPERC : mixa565(PAPERC, k, gapa * 4);   /* (LCD GAPS) */
                     uint16_t c = k;
                     if (bgr) c = (uint16_t)((c >> 11) | (c & 0x07E0) | ((c & 0x1F) << 11));
                     if (inv) c = (uint16_t)~c;
                     if (fx) c = s_col_lut[c];
-                    if (k != INKC && ssrc && p >= SH && ssrc[s_srcx[p - SH]] == INKC) c = mixa565(0, c, 26);
+                    if (k != INKC && ssrc && p >= SH && ssrc[XTS[p - SH]] == INKC) c = mixa565(0, c, 26);
                     lineN[p] = (uint16_t)((c >> 8) | (c << 8));
                 }
-                cls_fx_row(lineN, lx0, w, sy, py, cls_fx, filter_strength);
+                cls_fx_row(lineN, lx0, w, sy, py, cls_fx, filter_strength, ROW_XT(sy), ROW_PS(sy));
                 if (s_pad_spr) pad_overlay(yy, lineN, lx0, w);   /* Yasashii's buttons reaching into the game */
                 memcpy(o, lineN + lx0, (size_t)w * 2);
                 o += w;
@@ -9531,6 +9573,8 @@ static bool cls_start(const char *path, const char *filename, const ClsInfo *ci)
     game_flags_load(filename);                    /* (2026-12-28: this game's BUMP LIMIT, before the core starts) */
     cls_friends_unlimited(s_bump_free);           /* (Friends: before the core starts) */
     cls_set_lcd(s_cls_gaps || TOUR_FORCE, s_cls_ghost || TOUR_FORCE);
+    cls_set_t7_big(true);                         /* (2027-01-02, Discord: Rheatheylia; owner: always, inside the same game box,
+                                                   * no setting) Tama-Go / Friends: the dots across the whole width */
     cls_pm_bios(NULL);
     if (ok && ci->kind == CLS_PMINI) {             /* Pokemon mini: its BIOS, else PokeMini's free BIOS */
         FILE *bf = s_pm_bios_path[0] ? fopen(s_pm_bios_path, "rb") : NULL;
@@ -16913,6 +16957,18 @@ static void shot_grab(void)                        /* call while nothing is pres
     s_shot_ok = s_shot && s_shown && !s_lcd_off_shown;
     if (!s_shot_ok) return;
     memcpy(s_shot, s_shown, GRAM_W * GRAM_H * sizeof(uint16_t));
+    const bool big = s_cls && s_band0 >= 0;
+    if (big) {                                     /* (Tama-Go / Friends BIG SCREEN) back into the normal layout: dots as 2x2
+                                                    * at (16, 33), icons in rows 6.. and 101.., background from game row 30 */
+        for (int y = 0; y < GRAM_H; y++)
+            for (int x = 0; x < GRAM_W; x++) {
+                uint16_t v = s_shown[30][x];
+                if (y >= 6 && y < 26) v = s_shown[y - 6][x];
+                else if (y >= 101 && y < 121) v = s_shown[y + 7][x];
+                else if (x >= 16 && x < 112 && y >= 33 && y < 95) v = s_shown[CLS_T7B_Y + (y - 33) / 2][1 + (x - 16) / 2];
+                s_shot[y][x] = v;
+            }
+    }
     if (s_cls && s_skin_scr128)                    /* classic screen picture: put the picture back in (128x128) */
         for (int i = 0; i < GRAM_W * GRAM_H; i++) {
             uint16_t *q = &s_shot[0][0] + i;
@@ -16924,6 +16980,7 @@ static void shot_grab(void)                        /* call while nothing is pres
                 const int x = i % GRAM_W, y = i / GRAM_W;
                 int16_t cells[10][4];
                 const int nic = cls_icon_cells(cells);
+                if (big) for (int c = 0; c < nic; c++) cells[c][1] = (int16_t)(c < 5 ? 6 : 101);   /* (the normal layout's places) */
                 bool px = false;
                 for (int c = 0; c < nic; c++)
                     if (x >= cells[c][0] && x < cells[c][0] + cells[c][2] && y >= cells[c][1] && y < cells[c][1] + cells[c][3]) {

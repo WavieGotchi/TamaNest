@@ -195,6 +195,11 @@ int cls_pet_age(void);              /* the pet's age from the last snapshot (cls
 #define CLS_KEY_ION  0x0003   /* (keyed) the 16x16 cell of an icon that is on */
 #define CLS_KEY_IOFF 0x0004   /* (keyed) the 16x16 cell of an icon that is off */
 #define CLS_KEY_GHOST0 0x0004 /* (keyed, GHOSTING) 0x0005..0x000B: a dot fading out, level 1..7 (the caller mixes ink in) */
+/* (2027-01-02) Tama-Go / Friends BIG SCREEN: dots one game pixel each in rows CLS_T7B_Y..+30 (x 1..48), icons in rows
+ * 0..19 / 108..127; main.c scales the band on its own */
+#define CLS_T7B_Y 40
+void cls_set_t7_big(bool on);
+bool cls_t7_big(void);
 void cls_set_lcd(bool gaps, bool ghost);                /* LCD GAPS / GHOSTING (2026-12-31) */
 bool cls_ghost_only(void);                              /* the last cls_picture only redrew fading dots */
 bool cls_dot_grid(int *x0, int *y0, int *pitch, int *w, int *h, int *gapa);   /* GAPS on: the dot cells (game px); gapa = background share of the line /64 */
