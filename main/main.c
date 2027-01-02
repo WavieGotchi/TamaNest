@@ -1040,21 +1040,49 @@ static char rom_lang_scan(FILE *f, RomModel m)
     free(buf);
     return hits >= 3 ? 'E' : 0;
 }
+/* (2027-01-02, start-up tidy) the roms/ walk asks every .bin its size and date anyway, quickly, right after reading its
+ * folder; asked again later for the ROM index (~10 ms a file, 0.6 s for 64) - so the walk's answers are kept */
+typedef struct { uint32_t key, size, mtime; } WalkStat;
+#define WALK_STATS 320
+static EXT_RAM_BSS_ATTR WalkStat s_wst[WALK_STATS];
+static int s_wst_n;
+static bool walk_stat(const char *path, struct stat *st)
+{
+    const uint32_t k = rs_fnv((const uint8_t *)path, strlen(path));
+    for (int i = 0; i < s_wst_n; i++)
+        if (s_wst[i].key == k) { memset(st, 0, sizeof *st); st->st_size = (off_t)s_wst[i].size; st->st_mtime = (time_t)s_wst[i].mtime; return true; }
+    return stat(path, st) == 0;
+}
+/* (Rurounik R105, 2027-01-02) a Digimon Color / Pendulum Color cartridge is told by its native dispatch layout (4 KB at
+ * 0xA00), not a checksum: patched and modded cartridges run as the version they are built on, the 20th as its own */
+static uint32_t dmc_scan_layout(FILE *f)
+{
+    uint8_t *buf = heap_caps_malloc(DMC_LAYOUT_SIZE, MALLOC_CAP_SPIRAM);
+    if (!buf) return 0;
+    uint32_t fp = 0;
+    if (!fseek(f, DMC_LAYOUT_OFFSET, SEEK_SET) && fread(buf, 1, DMC_LAYOUT_SIZE, f) == DMC_LAYOUT_SIZE)
+        fp = dmc_identify(buf, DMC_LAYOUT_SIZE);
+    free(buf);
+    return fp;
+}
 static void rom_identify(const char *file, RomInfo *ri)
 {
     memset(ri, 0, sizeof *ri);
     char path[RF_PATH_MAX]; rom_path(path, sizeof path, file);
     rom_idx_load();
-    struct stat st; const bool have = stat(path, &st) == 0;
+    struct stat st; const bool have = walk_stat(path, &st);
     const uint32_t key = rs_fnv((const uint8_t *)path, strlen(path));
     int hit = -1;
     for (int i = 0; have && i < s_ridx_n; i++)
         if (s_ridx[i].key == key) { if (s_ridx[i].size == (uint32_t)st.st_size && s_ridx[i].mtime == (uint32_t)st.st_mtime) hit = i; break; }
     /* An older RIX1 entry knew the header but never hashed this CPU family. */
     if (hit >= 0 && dmc_header(s_ridx[hit].v0, s_ridx[hit].size) && !dmc_title(s_ridx[hit].fp)) hit = -1;
-    /* (2026-12-22) a Digimon Color file that starts like Ver.1 may be the fan-made Ver.6: look at it again (once per
-     * list opening: one more 64 KB read, only for such files) */
-    if (hit >= 0 && dmc_header(s_ridx[hit].v0, s_ridx[hit].size) && s_ridx[hit].fp == DMC_FP_V1) hit = -1;
+    /* (Rurounik R105) an 8 MB file nothing claimed before R105 may be a Digimon Color mod: looked at again once (it gets
+     * a fingerprint then, or stays unknown with fp 0 only if it is truly none of ours) */
+    if (hit >= 0 && s_ridx[hit].size == 0x800000 && !s_ridx[hit].fp && !mix_edition(s_ridx[hit].v0) && s_ridx[hit].v0 != 0x49495053u) hit = -1;
+    /* ((2026-12-22) a Digimon Color file that starts like Ver.1 was read again at every list opening in case it was the
+     * fan-made Ver.6 - no longer: since RIX2 (2027-01-01) an entry holds the fingerprint after that check, DMC_FP_V6 for
+     * Ver.6. It made 3 files be read and the index rewritten at every start, 2027-01-02.) */
     if (hit >= 0 && s_ridx[hit].size == DV_BYTES &&   /* (Digivice: an older index entry never hashed it) */
         (!s_ridx[hit].v0 || (s_ridx[hit].v0 == DV_HEADER && (!dv_model(s_ridx[hit].fp) || s_ridx[hit].v4 == UINT32_MAX))))
         hit = -1;
@@ -1064,6 +1092,7 @@ static void rom_identify(const char *file, RomInfo *ri)
         if (hit >= 0) { size = (long)s_ridx[hit].size; v0 = s_ridx[hit].v0; v4 = s_ridx[hit].v4; }
         else {
             s_ridx_reads++;
+            if (TL_DEVLOG) ESP_LOGI(TAG, "ROM index: reading %s (%s)", file, !have ? "?" : s_ridx_n <= 0 ? "no index" : "new or changed");
             fseek(f, 0, SEEK_END); size = ftell(f);
             fseek(f, 0, SEEK_SET); if (fread(&v0, 4, 1, f) != 1) v0 = 0;
             if (size >= 0x400004) { fseek(f, 0x400000, SEEK_SET); if (fread(&v4, 4, 1, f) != 1) v4 = 0; }
@@ -1089,9 +1118,16 @@ static void rom_identify(const char *file, RomInfo *ri)
             ri->family = 2; ri->known = true; ri->m = M_MIX; ri->rv = v0;
         } else if ((v0 & 0xFFC00000u) == 0x00C00000u) { ri->family = 1; code = 0; }
         else if (size8 && (v4 & 0xFF000000u) == 0x02000000u) { ri->family = 2; code = 0x400000; }
+        /* (Rurounik R105) some mods also hook the reset code: an otherwise unclaimed 8 MB file is looked at for a Digimon
+         * Color dispatch layout (never by its name, and never taking another model's file) */
+        if (code < 0 && !ri->family && size == 0x800000 && (f || hit >= 0)) {
+            const uint32_t fp = hit >= 0 ? s_ridx[hit].fp : dmc_scan_layout(f);
+            if (dmc_title(fp)) { ri->family = 4; ri->m = M_DMC; ri->fp = fp; code = 0; }
+        }
         if (code >= 0) {
             uint32_t h = 2166136261u;
             if (hit >= 0) h = s_ridx[hit].fp;
+            else if (ri->family == 4) h = ri->fp ? ri->fp : dmc_scan_layout(f);
             else {
                 uint8_t *buf = heap_caps_malloc(4096, MALLOC_CAP_SPIRAM);
                 fseek(f, code, SEEK_SET);
@@ -1142,6 +1178,9 @@ static void rom_identify(const char *file, RomInfo *ri)
         ri->m = model_from_name(file, ri->family);
         if (ri->family == 0) ri->family = (ri->m == M_PLUS || ri->m == M_HEXA) ? 1 : 2;   /* no file: as before */
     }
+    /* (2027-01-02, start-up tidy: one line per ROM took ~10 ms each on the console, 0.6 s for 64 games) only files that
+     * were read now are logged; the ROM index answered the others */
+    if (hit >= 0) return;
     if (ri->family == 3) { ESP_LOGI(TAG, "ROM %s: %s (TG18 firmware)", file, MODEL_INFO[ri->m].name); return; }
     ESP_LOGI(TAG, "ROM %s: %s (%s layout, start %08lx, fingerprint %08lx%s)", file, MODEL_INFO[ri->m].name[0] ? MODEL_INFO[ri->m].name : "unknown model",
              ri->family == 6 ? "32 MB" : ri->family == 1 ? "4 MB" : "8 MB", (unsigned long)ri->rv, (unsigned long)ri->fp, ri->known ? ", known" : ", not in the table");
@@ -11189,6 +11228,7 @@ static void scan_dir(void)
     static EXT_RAM_BSS_ATTR char dp[RF_PATH_MAX], p[RF_PATH_MAX];
     int nq = 1; q[0][0] = 0;
     bool full_logged = false;
+    s_wst_n = 0;
     for (int d = 0; d < nq && s_rom_count < MAX_ROMS; d++) {
         const char *sub = q[d];
         if (sub[0]) snprintf(dp, sizeof dp, "/sdcard/roms/%s", sub); else snprintf(dp, sizeof dp, "/sdcard/roms");
@@ -11211,7 +11251,8 @@ static void scan_dir(void)
             snprintf(p, sizeof p, "%s/%s", dp, ent->d_name);
             if (strcasecmp(ent->d_name + len - 4, ".bin") == 0) {   /* (2026-12-06: small files are classics - CLASSIC TMGC) */
                 struct stat st;
-                if (stat(p, &st) == 0 && st.st_size < 1024 * 1024) continue;
+                if (stat(p, &st) != 0 || st.st_size < 1024 * 1024) continue;
+                if (s_wst_n < WALK_STATS) s_wst[s_wst_n++] = (WalkStat){ rs_fnv((const uint8_t *)p, strlen(p)), (uint32_t)st.st_size, (uint32_t)st.st_mtime };
             } else {
                 if (strcasecmp(ent->d_name + len - 4, ".sav") != 0) continue;
                 if (!rom_image_file(p)) continue;       /* .sav: only a ROM image exported by TamaEmu / Paramix */
@@ -12599,8 +12640,14 @@ static void skin_classic_load(const char *filename)  /* classics: screen and ico
                     for (int x = rx0; x < rx1; x++)
                         if (ICON_INK(y * W + x) >= 64) { if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (y < by0) by0 = y; if (y > by1) by1 = y; }
                 if (bx1 < 0) continue;                /* (nothing drawn there: no icon) */
-                const int bw = bx1 - bx0 + 1, bh = by1 - by0 + 1, side = bw > bh ? bw : bh;
-                const int fit = 60, ox = (64 - fit * bw / side) / 2, oy = (64 - fit * bh / side) / 2;   /* (a thin margin like the game's own icons) */
+                /* (owner: fitted to the whole place they looked too big) the artist's own size - the picture is the whole
+                 * 128-pixel screen, so W / 128 picture pixels make one game pixel; the place (cw game pixels) is 64 output
+                 * pixels - only moved to the middle of its place; shrunk only if it would not fit */
+                const int bw = bx1 - bx0 + 1, bh = by1 - by0 + 1;
+                int side = W * cells[k][2] / 128, fit = 64;   /* (picture pixels shown on the 64 output pixels) */
+                const int big = bw > bh ? bw : bh;
+                if (big > side * 62 / 64) { side = big; fit = 62; }
+                const int ox = (64 - fit * bw / side) / 2, oy = (64 - fit * bh / side) / 2;
                 for (int y = 0; y < 64; y++)
                     for (int x = 0; x < 64; x++) {
                         /* the picture pixels this output pixel covers (at least one) */
@@ -13673,7 +13720,7 @@ static int cls_scan(ClsRom *out, int max)
             if (dup) { ESP_LOGW(TAG, "Classic: %s is the same game as a file found earlier - skipped", p); continue; }
             const char *dk = rf_intern(subs[d]), *real = lng ? rf_intern(ent->d_name) : NULL;
             if (!dk || (lng && !real)) { ESP_LOGE(TAG, "Classic: %s: no memory for its name - skipped", p); continue; }
-            if (lng) ESP_LOGI(TAG, "Classic: %s: long name, known as %s", p, fkey);
+            if (lng && TL_DEVLOG) ESP_LOGI(TAG, "Classic: %s: long name, known as %s", p, fkey);   /* (developer builds: a line each slowed start-up) */
             snprintf(out[n].file, sizeof out[n].file, "%s", fkey);
             out[n].dir = dk; out[n].real = real;
             out[n].ci = ci; out[n].fnv = fnv;
@@ -13681,7 +13728,7 @@ static int cls_scan(ClsRom *out, int max)
             if (like >= 0) out[n].order = like;
             for (int k = cls_known_count() - 1; k >= 0; k--)
                 if (cls_known(k)->crc == ci->crc || (cls_is_mod(ci) && cls_dm_version(ci) >= 0 && cls_dm_version(cls_known(k)) == cls_dm_version(ci))) out[n].order = k;
-            if (cls_is_mod(ci)) ESP_LOGI(TAG, "Classic: %s is %s %s", p, ci->year[0] ? "a patched" : "homebrew, listed as", ci->name);
+            if (cls_is_mod(ci) && TL_DEVLOG) ESP_LOGI(TAG, "Classic: %s is %s %s", p, ci->year[0] ? "a patched" : "homebrew, listed as", ci->name);
             n++;
         }
         closedir(dir);
