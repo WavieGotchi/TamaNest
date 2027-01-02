@@ -375,8 +375,7 @@ bool img_load(const char *path, int w, int h, uint16_t *rgb, uint8_t *alpha, int
         if (!ch || !dok) FAIL("unsupported PNG type %d/%d", p.ctype, p.depth);
         if (p.w <= 0 || p.h <= 0 || p.w > IMG_MAX_SIDE || p.h > IMG_MAX_SIDE) FAIL("picture %dx%d too big", p.w, p.h);
         p.stride = 1 + ((size_t)p.w * (size_t)ch * (size_t)p.depth + 7) / 8;
-        size_t raw_n = p.stride * (size_t)p.h;
-        if (raw_n > IMG_MAX_RAW) FAIL("picture %dx%d too big", p.w, p.h);
+        size_t raw_n = p.stride * (size_t)p.h;     /* (2027-01-02: the row-by-row reader below needs no room for it) */
         /* chunks: palette and transparency; the IDAT data is unpacked where it is (inflate_chunks) */
         size_t idat_n = 0, pos = 8;
         while (pos + 12 <= n) {
@@ -416,6 +415,7 @@ bool img_load(const char *path, int w, int h, uint16_t *rgb, uint8_t *alpha, int
             goto out;
         }
         /* (the whole-picture way, kept for reference: no longer used) */
+        if (raw_n > IMG_MAX_RAW) FAIL("picture %dx%d too big", p.w, p.h);
         if (!(raw = IMG_ALLOC(raw_n))) FAIL("not enough memory");
         { const Chunks ck = { f, n }; if (!inflate_chunks(&ck, raw, raw_n)) FAIL("PNG data damaged"); }
         IMG_FREE(idat); idat = NULL;

@@ -1543,9 +1543,17 @@ static void dmc_session(const char *filename)
     DcHostKeys host={.k=s_menu_key}, hostq={.k=s_quit_key};   /* (2027-01-02: the quick menu key; the QUICK QUIT key when it is another) */
     PlusInput online_touch={0};
     int64_t low = 0, autosave = esp_timer_get_time() + 60000000;
+    /* (2027-01-02, owner: Digimon Color games often started with the screen off) loaded from a save that was asleep:
+     * a short A wakes it, as the colour Tamagotchis have done since 2026-11-18 (never on a fresh start) */
+    int64_t load_wake_at = 0;
+    { struct stat st_; if (stat(save, &st_) == 0) load_wake_at = esp_timer_get_time() + 700000; }
     while (!quit && dc_state() != DC_FAULT) {
         keys_poll();
         int64_t now = esp_timer_get_time();
+        if (load_wake_at && now >= load_wake_at) {
+            load_wake_at = 0;
+            if (!dc_light) { dc_wake_until = now + 150000; ESP_LOGI(TAG, "[DMC] loaded asleep: pressing A to wake the screen"); }
+        }
         {   /* (2026-12-22, owner: waking took up to three presses) a napping worker could miss a short press
              * completely: tell it at once */
             const uint8_t m = (s_quit_key && s_quit_key != s_menu_key ? dc_game_keys(&hostq,dc_game_keys(&host,nest_input(now),now),now) : dc_game_keys(&host,nest_input(now),now))   /* (Rurounik PIX13: a key that woke the board from a timed nap) */ | (now < dc_wake_until ? 1 : 0);

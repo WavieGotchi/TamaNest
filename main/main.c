@@ -460,7 +460,7 @@ static volatile uint8_t s_audio_mode;
 static int s_def_size_q = 12;                     /* 8 SMALL, 12 PERFECT (1.54 NORMAL), 14 LARGE, 15 FULL, 16 1.54 SHARP */
 static int s_def_audio = 2;                       /* CL_AUDIO_ENHANCED */
 static volatile int s_dmc_zoom = 4;   /* (2026-12-28) the Digimon picture's zoom (dc_zoom), for the SIZE SMALL layout */
-static bool s_cls_gaps, s_cls_ghost; /* (2026-12-31, Discord) classic PICTURE > LCD GAPS / GHOSTING, per game (GFLAG "lg" / "lh") */
+static bool s_cls_gaps = true, s_cls_ghost = true; /* (2026-12-31, Discord) classic PICTURE > LCD GAPS / GHOSTING, per game (GFLAG "lg" / "lh"); ON unless the game has its own (owner 2027-01-02) */
 static int s_pink_poop;            /* (2026-12-30, Discord: "make the poop pink like the TV show") Digimon Color / Pendulum Color, per game:
                                     * POOP COLOUR 0 normal, 1 pink, 2 rainbow (2026-12-31) */
 static volatile bool s_dmc_active;  /* (Rurounik R26) a Digimon Color / Pendulum Color game: GPCE4 owns its CPU, so s_emu stays NULL */
@@ -10467,9 +10467,11 @@ static void game_loop_run(void)
         if (s_power_req) break;                    /* LCD 1.54 middle key held: leave (saved below), then power off */
         if (s_cls && cls_take_exit()) { ESP_LOGI(TAG, "Devilgotchi asked to leave the game: saved, back to the list"); break; }
         int64_t now = esp_timer_get_time();
-        if (wake_check && now - loop_t0 > 400000) {
+        if (wake_check && now - loop_t0 > (s_t18 ? 800000 : 400000)) {
             wake_check = false;
-            if (s_emu && !(s_emu->lcd.disp_on && s_emu->lcd.sleep_out)) { wake_until = now + 150000; ESP_LOGI(TAG, "Loaded asleep: pressing A to wake the screen"); }
+            /* (2027-01-02, owner: games that load with their screen off) Meets/On/Some too: an A press only lights
+             * their screen (as on the real toy) */
+            if ((s_emu && !(s_emu->lcd.disp_on && s_emu->lcd.sleep_out)) || (s_t18 && !s_t18_scr_on)) { wake_until = now + 150000; ESP_LOGI(TAG, "Loaded asleep: pressing A to wake the screen"); }
         }
         /* Wake press timing log (diagnostic). */
         const bool scr_off = s_emu && !(s_emu->lcd.disp_on && s_emu->lcd.sleep_out);
@@ -11235,11 +11237,26 @@ static void scan_dir(void)
     }
     free(q);
 }
+/* (2027-01-02, owner: opening a game list was slow every time) walking every folder in roms/ takes ~1 s; the result is kept
+ * and walked again only when the card may have changed (g_sd_gen: NestManager writes, TamaNest's own ROM moves; USB DRIVE
+ * restarts TamaNest anyway) */
+volatile uint32_t g_sd_gen = 1;
 static void scan_roms(void)
 {
     const int64_t scan_t0 = esp_timer_get_time(); const int reads0 = s_ridx_reads;
-    s_rom_count = 0;
-    scan_dir();
+    static uint32_t walked_gen; static int walked_n = -1;
+    static EXT_RAM_BSS_ATTR char wfile[MAX_ROMS][64]; static EXT_RAM_BSS_ATTR const char *wdir[MAX_ROMS], *wreal[MAX_ROMS];
+    if (walked_n >= 0 && walked_gen == g_sd_gen) {
+        s_rom_count = walked_n;
+        memcpy(s_rom_file, wfile, (size_t)walked_n * sizeof wfile[0]);
+        memcpy(s_rom_dir, wdir, (size_t)walked_n * sizeof wdir[0]); memcpy(s_rom_real, wreal, (size_t)walked_n * sizeof wreal[0]);
+    } else {
+        s_rom_count = 0;
+        scan_dir();
+        walked_n = s_rom_count; walked_gen = g_sd_gen;
+        memcpy(wfile, s_rom_file, (size_t)walked_n * sizeof wfile[0]);
+        memcpy(wdir, s_rom_dir, (size_t)walked_n * sizeof wdir[0]); memcpy(wreal, s_rom_real, (size_t)walked_n * sizeof wreal[0]);
+    }
     if (s_rom_count >= MAX_ROMS) ESP_LOGW(TAG, "Game list full: only the first %d ROMs found are listed", MAX_ROMS);
 #if !TL_DIGIVICE
     {   /* (2026-12-31) Digivice games are not in this release: their files are left out of the lists */
@@ -11799,6 +11816,32 @@ static void draw_list(const char *title, const char *const *items, int n, int se
             continue;
         }
         const int tx = 4;
+        {   /* (2027-01-02, owner: CUSTOM BACKGROUND >) a row too wide for the screen: its value stays at the right, the label
+             * slides on the highlighted row (like the game lists' lines) and ends in ".." on the others; the icon stays put */
+            const char *it = items[top + i]; const int L = (int)strlen(it); const char *sp = strrchr(it, ' ');
+            if (tx + L * 8 > VL - 4 && sp && sp > it && sp[1]) {
+                const char *val = sp + 1; const int vx = VL - 4 - (int)strlen(val) * 8;
+                char lab[40]; int ll = (int)(sp - it); if (ll > 39) ll = 39; memcpy(lab, it, (size_t)ll); lab[ll] = 0;
+                while (ll && lab[ll - 1] == ' ') lab[--ll] = 0;
+                const unsigned char c0 = (unsigned char)lab[0]; const bool icon = c0 < 32 || c0 > 126;
+                const char *txt = lab + (icon ? 1 : 0); if (icon && *txt == ' ') txt++;
+                const int x0 = tx + (icon ? 10 : 0), room = vx - 8 - x0, over = (int)strlen(txt) * 8 - room;
+                if (icon) { char ic[2] = { lab[0], 0 }; vlcd_text(tx, y + 2, ic, on ? 2 : 1); }
+                vlcd_text(vx, y + 2, val, on ? 2 : 1);
+                if (on && over > 0) {
+                    const int off = marq_offset(over);
+                    s_marq_over = over; s_marq_drawn = off; s_list_marq = true;
+                    s_clip_l = x0; s_clip_r = x0 + room;
+                    vlcd_text(x0 - off, y + 2, txt, 2);
+                    s_clip_l = 0; s_clip_r = VL;
+                } else {
+                    char cut[40]; snprintf(cut, sizeof cut, "%s", txt);
+                    if (over > 0) { int k = room / 8 - 2; if (k < 1) k = 1; if (k < (int)sizeof cut - 3) { cut[k] = '.'; cut[k + 1] = '.'; cut[k + 2] = 0; } }
+                    vlcd_text(x0, y + 2, cut, on ? 2 : 1);
+                }
+                continue;
+            }
+        }
         vlcd_text(tx, y + 2, items[top + i], on ? 2 : 1);
         if (top + i < s_list_swatch) {             /* a sample of the colour: framed box at the right */
             const int ci = s_list_swatch_two ? (top + i ? 3 : 0) : top + i;
@@ -12474,6 +12517,7 @@ static void skin_classic_free(void)
     heap_caps_free(s_skin_ic64); heap_caps_free(s_skin_icm); heap_caps_free(s_skin_scr_a480); s_skin_scr_a480 = NULL;
     s_skin_scr480 = s_skin_scr128 = s_skin_hi = s_skin_hi_gh = NULL; s_skin_ic64 = s_skin_icm = NULL; s_skin_hi_n = 0; s_skin_ic_n = 0;
     s_skin_scr_paper = false;
+    cls_set_skin_icons20(NULL);
     cls_set_pad_art(NULL, NULL);
     pad_sprites_invalidate();
 }
@@ -13419,7 +13463,7 @@ static int rom_sort_loose(void)                    /* returns the number of file
         if (rename(from, to) == 0) { moved++; ESP_LOGI(TAG, "ROM folders: %s -> roms/%s/", s_rom_file[i], fd); }
         else ESP_LOGW(TAG, "ROM folders: could not move %s", s_rom_file[i]);
     }
-    if (moved) { rf_tidy_old(); scan_roms(); }
+    if (moved) { g_sd_gen++; rf_tidy_old(); scan_roms(); }   /* (files moved: the lists walk roms/ again) */
     return moved;
 }
 static bool rom_sort_ask(int n)
@@ -13724,7 +13768,8 @@ static EXT_RAM_BSS_ATTR ClsRom s_cls_cache[64];
 static int s_cls_cache_n = -1;
 static int cls_scan_cached(bool fresh)
 {
-    if (fresh || s_cls_cache_n < 0) s_cls_cache_n = cls_scan(s_cls_cache, 64);
+    static uint32_t gen;                           /* (2027-01-02) "fresh" = only if the card may have changed since */
+    if (s_cls_cache_n < 0 || (fresh && gen != g_sd_gen)) { s_cls_cache_n = cls_scan(s_cls_cache, 64); gen = g_sd_gen; }
     return s_cls_cache_n;
 }
 /* (owner 2026-12-22) how many games each home menu item has: COLOUR TMGC, CLASSIC TMGC, COLOUR DIGIMON, CLASSIC DIGIMON,
@@ -13805,6 +13850,7 @@ static int rf_import(void)
     }
     free(q); free(buf);
     ESP_LOGI(TAG, "ROM import: %d game(s) moved into roms/ (%d file(s) looked at, %d folder(s), %lld ms)", moved, looked, nq, (esp_timer_get_time() - t0) / 1000);
+    if (moved) g_sd_gen++;
     return moved;
 }
 static void home_counts(int n[5])
@@ -17152,6 +17198,7 @@ static void dev_skin_job(void *a)                  /* (developer builds) SKIN ON
 {
     (void)a;
     cls_set_skin(NULL, NULL, NULL);
+    cls_set_skin_icons20(NULL);                   /* (2027-01-02: back to NONE kept the last 10-icon masks) */
     cls_set_keyed(false);                         /* (skin_classic_load sets it again when a skin is used) */
     skin_classic_load(s_game_file);
     cls_skin_icons_off(s_dev_icons_off);
@@ -17723,7 +17770,7 @@ static void border_menu(void)
         static const char *const BI[4] = { "AUTO", "DARK", "LIGHT", "WHITE" };
         list_item(sh, sizeof sh, IC_SHELL " SHELL COLOURS", ">");
         list_item(cs, sizeof cs, IC_PICSHELL " CUSTOM SHELLS", ">");   /* (every game since 2026-12-24, the classic toys too) */
-        list_item(k2, sizeof k2, IC_SCREEN " CUSTOM BACKGROUND", "");   /* (no ">": 18 letters fill the row) */   /* (classics, 2027-01-02: were SKIN SCREEN / SKIN ICONS) */
+        list_item(k2, sizeof k2, IC_SCREEN " CUSTOM BACKGROUND", ">");   /* (too wide: the label slides when highlighted, draw_list) */   /* (classics, 2027-01-02: were SKIN SCREEN / SKIN ICONS) */
         list_item(k3, sizeof k3, IC_GRID " CUSTOM ICONS", ">");
         list_item(sb, sizeof sb, IC_HEART " STATUS BARS", s_bars_on ? "ON" : "OFF");
         list_item(gc, sizeof gc, IC_CLOCK " CLOCK", clock_shown() ? "ON" : "OFF");   /* (own setting while a shell picture is used) */

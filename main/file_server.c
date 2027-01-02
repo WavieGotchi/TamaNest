@@ -441,11 +441,14 @@ static esp_err_t queue_job(httpd_req_t *r, esp_err_t (*fn)(httpd_req_t *))
     return ESP_OK;
 }
 static esp_err_t h_get(httpd_req_t *r) { return queue_job(r, do_get); }
-static esp_err_t h_put(httpd_req_t *r) { return queue_job(r, do_put); }
-static esp_err_t h_copy(httpd_req_t *r) { return queue_job(r, do_copy); }
+/* (2027-01-02) anything written on the card: TamaNest's game lists read the roms/ folders again next time they open */
+extern volatile uint32_t g_sd_gen;
+static esp_err_t h_put(httpd_req_t *r) { g_sd_gen++; return queue_job(r, do_put); }
+static esp_err_t h_copy(httpd_req_t *r) { g_sd_gen++; return queue_job(r, do_copy); }
 
 static esp_err_t h_del(httpd_req_t *r)
 {
+    g_sd_gen++;
     if (!authed(r)) return deny(r);
     char f[256], full[300];
     if (!qarg(r, "f", f, sizeof f) || !path_ok(f) || !strcmp(f, "/")) return send_json_err(r, "400 Bad Request", "Not a valid name.");
@@ -463,6 +466,7 @@ static esp_err_t h_del(httpd_req_t *r)
  * o = 1 replaces a FILE already at t. A folder never goes into itself. */
 static esp_err_t h_move(httpd_req_t *r)
 {
+    g_sd_gen++;
     if (!authed(r)) return deny(r);
     char f[256], t[256], o[4], full[300], to[300], tmp[310];
     if (!qarg(r, "f", f, sizeof f) || !path_ok(f) || !strcmp(f, "/") || !qarg(r, "t", t, sizeof t) || !path_ok(t) || !strcmp(t, "/"))
@@ -497,6 +501,7 @@ static esp_err_t h_move(httpd_req_t *r)
 
 static esp_err_t h_mkdir(httpd_req_t *r)
 {
+    g_sd_gen++;
     if (!authed(r)) return deny(r);
     char d[256], full[300];
     if (!qarg(r, "d", d, sizeof d) || !path_ok(d) || !strcmp(d, "/")) return send_json_err(r, "400 Bad Request", "Not a valid folder name.");
