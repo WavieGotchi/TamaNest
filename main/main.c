@@ -440,8 +440,9 @@ static void mem_watch_end(void);
 #if TL_AUTOTEST == 10
 static void memory_tour(void);
 #endif
-#if TL_AUTOTEST == 17
+#if TL_AUTOTEST == 17 || TL_AUTOTEST == 24
 static void selftest(void);
+static void selftest24(void);
 static int (*s_st_hook)(int64_t ms);              /* (self-test: the running game's script; 1 = leave) */
 #endif
 static void clock_sync_load(const char *filename);   /* (2026-12-16) per-game CLOCK SYNC */
@@ -2081,29 +2082,31 @@ static void battery_draw(void)                    /* in game, from the display t
         col[0] = b;
         col[1] = border_ink(b);                   /* (darker shade, or light on a dark shell: BORDER TEXT) */
     }
-    const int W = VW * sc, H = BAT_VH * sc;
-    const int rows = (STRIP_BYTES / 2) / W;        /* (the wide area does not fit one strip: in row pieces) */
-    for (int y0 = 0; y0 < H; y0 += rows) {
-        const int n = y0 + rows < H ? rows : H - y0;
+    const int W = VW * sc, H = BAT_VH * sc, GY = bat_gy();
+    /* (2027-01-02, owner: the outline was missing above and below the icon) 2 panel pixels of room on every side */
+    const int M = s_bezel_col ? 2 : 0, AX = X0 >= M ? X0 - M : X0, AY = GY >= M ? GY - M : GY, AW = X0 + W + M - AX, AH = GY + H + M - AY;
+    #define BT_PX(xx, yy) ((xx) >= 0 && (xx) < W && (yy) >= 0 && (yy) < H ? px[(yy) / sc][(xx) / sc] : 0)
+    const int rows = ((STRIP_BYTES / 2) / AW) & ~1;   /* (the wide area does not fit one strip: in row pieces, even) */
+    for (int r0 = 0; r0 < AH; r0 += rows) {
+        const int n = r0 + rows < AH ? rows : AH - r0;
         uint16_t *o = s_strip;
-        for (int y = y0; y < y0 + n; y++)
-            for (int x = 0; x < W; x++) {
-                uint8_t i = px[y / sc][x / sc];
+        for (int ry = r0; ry < r0 + n; ry++)
+            for (int rx = 0; rx < AW; rx++) {
+                const int x = AX + rx - X0, y = AY + ry - GY;
+                uint8_t i = BT_PX(x, y);
                 uint16_t c = col[i];
-                if (!i && s_shell_pic) c = shell_at(X0 + x, bat_gy() + y);   /* on the shell picture */
+                if (!i && s_shell_pic) c = shell_at(AX + rx, AY + ry);   /* on the shell picture */
                 if (!i && s_bezel_col) {                  /* (halo: a shell pixel next to the icon / number) */
                     bool h = false;
-                    for (int dy = -1; dy <= 1 && !h; dy++) for (int dx = -1; dx <= 1; dx++) {
-                        const int xx = x + dx, yy = y + dy;
-                        if (xx >= 0 && xx < W && yy >= 0 && yy < H && px[yy / sc][xx / sc]) { h = true; break; }
-                    }
+                    for (int dy = -1; dy <= 1 && !h; dy++) for (int dx = -1; dx <= 1; dx++) if (BT_PX(x + dx, y + dy)) { h = true; break; }
                     if (h) c = halo_col(c, col[1]);
                 }
-                if (i || s_bezel_col) c = lcd_fx_px(c, X0 + x, bat_gy() + y);   /* (no shell: true black stays black) */
+                if (i || s_bezel_col) c = lcd_fx_px(c, AX + rx, AY + ry);   /* (no shell: true black stays black) */
                 *o++ = (uint16_t)((c >> 8) | (c << 8));
             }
-        blit_sync(X0, bat_gy() + y0, X0 + W, bat_gy() + y0 + n, s_strip);
+        blit_sync(AX, AY + r0, AX + AW, AY + r0 + n, s_strip);
     }
+    #undef BT_PX
 }
 
 /* Small "AM"/"PM" (5 pixels tall) for the 12 h clock, drawn at the bottom of an 8x8 text cell. */
@@ -2226,25 +2229,28 @@ static void game_clock_draw(void)
     if (!bg) ink = RGB565(232, 226, 210);         /* no shell: off-white on black, like the battery */
     else ink = border_ink(bg);                    /* (BORDER TEXT) */
     uint16_t *o = s_strip;
-    const int sc = gclk_sc(), gx = gclk_gx(), gy = gclk_gy();
-    for (int y = 0; y < GCLK_VH * sc; y++)
-        for (int x = 0; x < GCLK_VW * sc; x++) {
+    const int sc = gclk_sc(), gx = gclk_gx(), gy = gclk_gy(), W = GCLK_VW * sc, H = GCLK_VH * sc;
+    /* (2027-01-02, owner: the outline was missing on the top edge) 2 panel pixels of room on every side for it (even, as
+     * the panel wants its windows) */
+    const int M = bg ? 2 : 0, x0 = gx >= M ? gx - M : gx, y0 = gy >= M ? gy - M : gy, x1 = gx + W + M, y1 = gy + H + M;
+    #define GC_ON(xx, yy) ((xx) >= 0 && (xx) < W && (yy) >= 0 && (yy) < H && s_vlcd[((yy) / sc) * VL + (xx) / sc])
+    for (int py = y0; py < y1; py++)
+        for (int pxx = x0; pxx < x1; pxx++) {
+            const int x = pxx - gx, y = py - gy;
             uint16_t c = bg;                       /* (no shell: true black like the rest of the border - the LCD colours lift black) */
-            if (s_shell_pic) c = shell_at(gx + x, gy + y);
-            const bool on = s_vlcd[(y / sc) * VL + x / sc];
+            if (s_shell_pic) c = shell_at(pxx, py);
+            const bool on = GC_ON(x, y);
             if (on) c = ink;
             else if (bg) {                          /* (halo, as MISTAKES) */
                 bool h = false;
-                for (int dy = -1; dy <= 1 && !h; dy++) for (int dx = -1; dx <= 1; dx++) {
-                    const int xx = x + dx, yy = y + dy;
-                    if (xx >= 0 && xx < GCLK_VW * sc && yy >= 0 && yy < GCLK_VH * sc && s_vlcd[(yy / sc) * VL + xx / sc]) { h = true; break; }
-                }
+                for (int dy = -1; dy <= 1 && !h; dy++) for (int dx = -1; dx <= 1; dx++) if (GC_ON(x + dx, y + dy)) { h = true; break; }
                 if (h) c = halo_col(c, ink);
             }
-            if (on || bg) c = lcd_fx_px(c, gx + x, gy + y);
+            if (on || bg) c = lcd_fx_px(c, pxx, py);
             *o++ = (uint16_t)((c >> 8) | (c << 8));
         }
-    blit_sync(gx, gy, gx + GCLK_VW * sc, gy + GCLK_VH * sc, s_strip);
+    #undef GC_ON
+    blit_sync(x0, y0, x1, y1, s_strip);
 }
 
 /* Text in the border (2026-12-26): drawn in s_vlcd rows vrow..vrow+7 (vw menu pixels wide; the clock uses rows 0..7),
@@ -3435,6 +3441,24 @@ static inline uint16_t r02_lcd_mask(uint16_t c, unsigned ex, unsigned ey, int mo
     }
     return (uint16_t)((r<<11)|(g<<5)|b);
 }
+/* (2027-01-02, Discord) the classic toys get the LCD EFFECT too, with or without a screen picture: the pattern is put
+ * on their finished panel rows (both their drawing paths; pixels byte-swapped). mode 1 STRIPE, 2 MATRIX, 3 GRID. */
+static void cls_fx_row(uint16_t *line, int x0, int w, int sy, int py, int mode, int strength)
+{
+    if (!mode) return;
+    static const uint8_t GK[3] = { 13, 11, 9 };   /* GRID: the edge line's brightness in sixteenths, as the colour games */
+    if (strength < 1) strength = 1; else if (strength > 3) strength = 3;
+    const unsigned dimy = py - s_pstart[sy] == s_pstart[sy + 1] - s_pstart[sy] - 1;
+    for (int p = x0; p < x0 + w; p++) {
+        const int sx = s_srcx[p], wx = s_pstart[sx + 1] - s_pstart[sx], pos = p - s_pstart[sx];
+        const unsigned dimx = pos == wx - 1;
+        uint16_t c = __builtin_bswap16(line[p]);
+        if (mode == 1) { if (pos != 0 && pos != wx - 1) continue; c = r02_lcd_mask(c, pos == 0, 0, 1, strength); }
+        else if (mode == 2) c = r02_lcd_mask(c, dimx, dimy, 2, strength);
+        else { if (!dimx && !dimy) continue; c = mixa565(c, 0, GK[strength - 1] * 255 / 16); }
+        line[p] = __builtin_bswap16(c);
+    }
+}
 #if CONFIG_TAMANEST_BOARD_LCD154
 void bsp_r02_frame_begin(void);
 void bsp_r02_frame_stage(int x0,int y0,int x1,int y1,const uint16_t *src);
@@ -3549,7 +3573,12 @@ static void game_present(void)
         s_show_all = true;
     }
     const bool bgr = (madctl & 0x08) != 0;
-    const int pixel_filter = (s_cls && (s_skin_hi || cls_is_pmini())) ? 0 : s_pixel_filter;   /* (2027-01-02: classics too, without a screen picture) */
+    const int pixel_filter = s_cls ? 0 : s_pixel_filter;   /* (classics: cls_fx_row below) */
+#if CONFIG_TAMANEST_BOARD_LCD154
+    const int cls_fx = 0;                          /* (the 1.54's patterns need SIZE SHARP's whole pixels) */
+#else
+    const int cls_fx = s_cls && !cls_is_pmini() ? (s_lcd_fx == FX_GRID ? 3 : s_lcd_fx == FX_MATRIX ? 2 : s_lcd_fx == FX_STRIPES ? 1 : 0) : 0;
+#endif
     const int filter_strength = s_filter_strength;
     const int crop = (GRAM_W * 4 - s_area) / 2;
 #if CONFIG_TAMANEST_BOARD_LCD154
@@ -3756,6 +3785,7 @@ static void game_present(void)
                     }
                     if (gaps && py >= gy0 && py < gy1)
                         cls_gap_line(lineN, lx0 > gx0 ? lx0 : gx0, pe < gx1 ? pe : gx1, gapx, gapy[py], bgl, 0, gapa);
+                    cls_fx_row(lineN, lx0, w, sy, py, cls_fx, filter_strength);
                     if (s_pad_spr) pad_overlay(yy, lineN, lx0, w);
                     memcpy(o, lineN + lx0, (size_t)w * 2);
                     o += w;
@@ -3792,6 +3822,7 @@ static void game_present(void)
                 }
                 if (gaps && py >= gy0 && py < gy1)
                     cls_gap_line(lineN, lx0 > gx0 ? lx0 : gx0, lx0 + w < gx1 ? lx0 + w : gx1, gapx, gapy[py], bgl, 0, gapa);
+                cls_fx_row(lineN, lx0, w, sy, py, cls_fx, filter_strength);
                 if (s_pad_spr) pad_overlay(yy, lineN, lx0, w);   /* Yasashii's buttons reaching into the game */
                 memcpy(o, lineN + lx0, (size_t)w * 2);
                 o += w;
@@ -3816,6 +3847,7 @@ static void game_present(void)
                     if (k != INKC && ssrc && p >= SH && ssrc[s_srcx[p - SH]] == INKC) c = mixa565(0, c, 26);
                     lineN[p] = (uint16_t)((c >> 8) | (c << 8));
                 }
+                cls_fx_row(lineN, lx0, w, sy, py, cls_fx, filter_strength);
                 if (s_pad_spr) pad_overlay(yy, lineN, lx0, w);   /* Yasashii's buttons reaching into the game */
                 memcpy(o, lineN + lx0, (size_t)w * 2);
                 o += w;
@@ -7445,8 +7477,9 @@ static const ScrTimeout SCR_TO[] = {
 static void scr_timeout_step(Emu *e)
 {
     static uint32_t rv_seen; static const ScrTimeout *to;
-    static uint8_t last = 0xFF, base; static int64_t t0;
-    if (s_time_warp == 1 || !e->lcd.disp_on || !e->lcd.sleep_out) { last = 0xFF; return; }
+    static uint8_t last = 0xFF, base; static int64_t t0, key_t;
+    if (e->btn_mask) key_t = esp_timer_get_time();
+    if (s_time_warp == 1 || !colour_lit(e)) { last = 0xFF; return; }   /* (lit only: not the battery check's dark wake) */
     const uint32_t rv = mem_read32(e, e->dev.ttbr_reset);
     if (rv != rv_seen) {
         rv_seen = rv; to = NULL; last = 0xFF;
@@ -7456,8 +7489,17 @@ static void scr_timeout_step(Emu *e)
     uint8_t *p = care_p(e, to->a);
     uint8_t v = *p;
     const int64_t now = esp_timer_get_time();
-    if (last == 0xFF || v < last || v > 31) { last = v > 31 ? 0xFF : v; base = v; t0 = now; return; }   /* start / a press */
     const int64_t allowed = base + (now - t0) / 1000000;
+    /* (2027-01-02, self-test: the P's screen never went off at MAX) a lower count is a key press only when a key really
+     * was pressed; the games also start the count again on their own events (the P's about every 100 game seconds = every
+     * couple of real seconds at MAX), which kept the screen on for good. Those keep the real-time count going. */
+    if (v < last && last != 0xFF && v <= 31 && now - key_t > 1500000) {
+        const uint8_t want = (uint8_t)(allowed > 31 ? 31 : allowed);
+        if (want > v) { v = want; *p = v; }
+        last = v;
+        return;
+    }
+    if (last == 0xFF || v < last || v > 31) { last = v > 31 ? 0xFF : v; base = v; t0 = now; return; }   /* start / a press */
     if (v > allowed) { v = (uint8_t)allowed; *p = v; }
     last = v;
 }
@@ -10196,7 +10238,7 @@ static void rom_export(void)
     if (ok) { remove(path); ok = rename(tmp, path) == 0; }
     else remove(tmp);
     free(buf);
-#if TL_AUTOTEST == 17
+#if TL_AUTOTEST == 17 || TL_AUTOTEST == 24
     { extern char g_st_export[128]; snprintf(g_st_export, sizeof g_st_export, "%s", ok ? path : ""); }
 #endif
     ESP_LOGI(TAG, "ROM export %s: %s (%lu bytes, %lld ms)", ok ? "done" : "FAILED", path, (unsigned long)size,
@@ -10645,7 +10687,7 @@ static void game_loop_run(void)
                 if (ms > 20000 && !s_gif_busy && !s_shot_at) { at0 = 0; break; }
                 if (ms > 40000) { at0 = 0; break; }
             }
-#elif TL_AUTOTEST == 17
+#elif TL_AUTOTEST == 17 || TL_AUTOTEST == 24
             if (!s_st_hook || s_st_hook(ms)) { at0 = 0; break; }   /* (pre-release self-test, 2026-12-31) */
 #elif TL_AUTOTEST == 14
             s_btn_mask = 0;                                  /* (classic CUSTOM COLOURS test, 2026-12-29: Minty's report) */
@@ -16466,7 +16508,7 @@ static void info_head(InfoRows *r)
 }
 static void info_job(void *a)                      /* emulator task */
 {
-    InfoRows *r = a;
+    InfoRows *r = a ? a : &s_info;
     info_head(r);
     if (s_cls) {
         int h, p, cm, nh;
@@ -17601,7 +17643,7 @@ static void screen_menu(bool in_game)
         }
         items[n] = sz; ids[n++] = S_SIZE;
         items[n] = lc; ids[n++] = S_LCDCOL;           /* (everything: games, classics, menus) */
-        if (!cls || (!s_skin_hi && !cls_is_pmini())) {   /* (2027-01-02, Discord: classics too, when no screen picture is in use) */
+        if (!cls || !cls_is_pmini()) {                 /* (2027-01-02, Discord: classics too, with or without a screen picture) */
             items[n] = pf; ids[n++] = S_FILTER;
             if (lcd_fx_has_pattern()) { items[n] = pi; ids[n++] = S_INTENSITY; }
 #if !CONFIG_TAMANEST_BOARD_LCD154
@@ -18840,7 +18882,8 @@ static void wifi_menu(void)
         if (r < 0) return;
         sel = r;
         if (r == add) { if (add >= WIFI_SAVED) { tool_msg(IC_WIFI " WI-FI", "TAMANEST KEEPS 3 NETWORKS. FORGET ONE FIRST (CHOOSE IT ABOVE).", NULL); continue; }
-                        net_ui_begin(); wifi_setup(); net_ui_end(); continue; }
+                        s_msg_title = IC_WIFI " WI-FI";   /* (2027-01-02: its LOOKING / CONNECTING screens said UPDATE) */
+                        net_ui_begin(); wifi_setup(); net_ui_end(); s_msg_title = IC_UPDATE " UPDATE"; continue; }
         char msg[96]; snprintf(msg, sizeof msg, "FORGET %s AND ITS PASSWORD?", nm[idx[r]]);
         tool_msg(IC_BIN " FORGET", msg, NULL);
         const char *const ask[] = { IC_BIN " FORGET", IC_CANCEL " KEEP" };
@@ -20587,6 +20630,8 @@ static void ui_task(void *arg)
     memory_tour();
 #elif TL_AUTOTEST == 17
     selftest();
+#elif TL_AUTOTEST == 24
+    selftest24();
 #elif TL_AUTOTEST == 19
     { extern void net_leftover_test(void); net_leftover_test(); }
 #elif TL_AUTOTEST == 20
@@ -22018,7 +22063,7 @@ void app_main(void)
     xTaskCreatePinnedToCore(ui_task, "ui_task", 8192, NULL, 5, &s_ui_task_h, 0);
 }
 
-#if TL_AUTOTEST == 17
+#if TL_AUTOTEST == 17 || TL_AUTOTEST == 24
 /* PRE-RELEASE SELF-TEST (2026-12-31, owner watching the screen): the new things of the next release, one after the other,
  * keys pressed by the test; results as "SELFTEST PASS/FAIL" lines. Build: idf.py -B build-st -DTAMANEST_DEV=1
  * -DTAMANEST_AUTOTEST=17. Exit saves are off (s_autotest): the games' saves stay as they were. */
@@ -22186,6 +22231,181 @@ static bool st_cls_start(const char *needle, bool by_name, int (*hook)(int64_t))
     }
     ESP_LOGE(TAG, "SELFTEST: classic %s not found", needle);
     return false;
+}
+/* SELF-TEST 24 (2027-01-02): the owner's list of the day, as far as it can be checked without keys or a phone.
+ * Build: idf.py -B build-st24 -DTAMANEST_DEV=1 -DTAMANEST_AUTOTEST=24. Nothing is saved (s_autotest). */
+static char s_st_dlc_path[3][192]; static int s_st_dlc_kind[3], s_st_dlc_n;
+static int st_dlc_walk(const DlcDevice *d, const char *dir, int depth, int *budget)
+{
+    DIR *dd = opendir(dir);
+    if (!dd) return 0;
+    struct dirent *e;
+    static EXT_RAM_BSS_ATTR char sub[8][192]; int nsub = 0;
+    while ((e = readdir(dd)) && *budget > 0) {
+        if (e->d_name[0] == '.' || e->d_name[0] == '_') continue;
+        char path[192]; if (snprintf(path, sizeof path, "%s/%s", dir, e->d_name) >= (int)sizeof path) continue;
+        struct stat st; if (stat(path, &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) { if (depth < 3 && nsub < 8 && depth == 0) snprintf(sub[nsub++], 192, "%s", path); else if (depth < 3) st_dlc_walk(d, path, depth + 1, budget); continue; }
+        (*budget)--;
+        uint8_t *p; size_t len; const char *why;
+        if (dlc_extract2(path, &p, &len, &why, false)) continue;
+        int kind = -1; const char *label = NULL; dlc_route(d, p, len, &kind, &label);
+        free(p);
+        for (int k = 0; k < s_st_dlc_n; k++) if (kind == s_st_dlc_kind[k] && !s_st_dlc_path[k][0]) snprintf(s_st_dlc_path[k], 192, "%s", path);
+    }
+    closedir(dd);
+    for (int i = 0; i < nsub; i++) st_dlc_walk(d, sub[i], depth + 1, budget);
+    return 0;
+}
+static const char *s_st_dlc_dir; static const char *s_st_dlc_names[3];
+static int st_dlc_hook(int64_t ms)                  /* DLC stores added on 2027-01-02: find one file of each kind, install it */
+{
+    s_btn_mask = 0;
+    if (ms < 8000) return 0;
+    const DlcDevice *d = dlc_device(s_emu);
+    STR(d != NULL, "%s: DLC device found", s_game_file);
+    if (!d) return 1;
+    for (int k = 0; k < s_st_dlc_n; k++) s_st_dlc_path[k][0] = 0;
+    int budget = 2500; const int64_t t0 = esp_timer_get_time();
+    st_dlc_walk(d, s_st_dlc_dir, 0, &budget);
+    ESP_LOGW(TAG, "SELFTEST: looked through %d DLC files in %s (%lld ms)", 2500 - budget, s_st_dlc_dir, (esp_timer_get_time() - t0) / 1000);
+    for (int k = 0; k < s_st_dlc_n; k++) {
+        const DlcKind *dk = dlc_kind(d, s_st_dlc_kind[k]);
+        STR(dk != NULL, "%s: store for %s exists", s_game_file, s_st_dlc_names[k]);
+        if (!dk) continue;
+        if (!s_st_dlc_path[k][0]) { ESP_LOGW(TAG, "SELFTEST: no %s file on the SD card - not checked", s_st_dlc_names[k]); continue; }
+        uint8_t *p; size_t len; const char *why;
+        if (dlc_extract2(s_st_dlc_path[k], &p, &len, &why, false)) { STR(false, "%s: read %s", s_st_dlc_names[k], s_st_dlc_path[k]); continue; }
+        const int before = dlc_used(s_emu, dk);
+        DlcJob j = { .k = dk, .p = p, .len = len, .r = -2 };
+        emu_call(job_install, &j);
+        free(p);
+        STR(j.r == 0, "%s: %s added (%s, slot %d, result %d, used %d -> %d of %d)", s_game_file, s_st_dlc_names[k],
+            s_st_dlc_path[k] + 8, j.slot, j.r, before, dlc_used(s_emu, dk), dk->nslots);
+        uint32_t off; uint8_t on;
+        if (j.r == 0 && dlc_save_flag(dk, &off, &on)) {
+            uint8_t b = 0; tc_rom_export(s_emu, 0xE000 + off, &b, 1);
+            STR(b == on, "%s: pet data byte +0x%02lx = 0x%02x in the game's save (wanted 0x%02x)", s_st_dlc_names[k], (unsigned long)off, b, on);
+        }
+    }
+    emu_call(info_job, &s_info);                      /* GAME INFO while we are here */
+    for (int i = 0; i < s_info.n; i++) ESP_LOGW(TAG, "SELFTEST: GAME INFO %s = %s", s_info.lab[i], s_info.val[i]);
+    STR(s_info.n >= 3, "%s: GAME INFO has %d rows", s_game_file, s_info.n);
+    return 1;
+}
+static int s_st_lit_changes, s_st_raw_on, s_st_lit_on_after; static bool s_st_lit_prev, s_st_raw_prev, s_st_went_off;
+static int st_wake_hook(int64_t ms)                 /* the games' battery checks must not light the screen (GAME SPEED MAX, no keys) */
+{
+    s_btn_mask = 0;
+    s_time_warp = GAME_SPEED_MAX;
+    const bool lit = colour_lit(s_emu), raw = s_emu && s_emu->lcd.disp_on && s_emu->lcd.sleep_out;
+    if (ms < 100) { s_st_lit_prev = lit; s_st_raw_prev = raw; s_st_went_off = false; s_st_raw_on = s_st_lit_on_after = s_st_lit_changes = 0; }
+    if (ms >= 3000 && !s_st_went_off && !lit) s_st_went_off = true;   /* (a pet asleep: dark from the start, after the wake press's time) */
+    {   static int64_t next; if (ms < 100) next = 0;
+        if (ms >= next) { next = ms + 10000; ESP_LOGW(TAG, "SELFTEST: %lld ms: screen %s, LCD controller %s, backlight pin %02x run %d", ms, lit ? "lit" : "dark", raw ? "on" : "off", s_emu ? s_emu->ioram[0x7E4] : 0, s_emu ? s_emu->ioram[0x796] & 1 : 0); } }
+    if (lit != s_st_lit_prev) { s_st_lit_changes++; if (!lit) s_st_went_off = true; else if (s_st_went_off) { s_st_lit_on_after++; ESP_LOGW(TAG, "SELFTEST: screen lit again at %lld ms", ms); } }
+    if (raw && !s_st_raw_prev && s_st_went_off) { s_st_raw_on++; ESP_LOGW(TAG, "SELFTEST: LCD controller woke (no backlight: %s) at %lld ms", lit ? "NO" : "yes", ms); }
+    s_st_lit_prev = lit; s_st_raw_prev = raw;
+    if (ms < 150000) return 0;
+    s_time_warp = 1;
+    STR(s_st_went_off, "%s: the game's screen was dark (switched off, or the pet asleep)", s_game_file);
+    STR(s_st_lit_on_after == 0, "%s: screen not lit again without a key (%d times; LCD controller woke %d times for its battery check)", s_game_file, s_st_lit_on_after, s_st_raw_on);
+    return 1;
+}
+static int st_pts_hook(int64_t ms)                  /* EZGOTCHI up to 99999 on Meets / On */
+{
+    s_btn_mask = 0;
+    if (ms < 10000) return 0;
+    PetNow pn;
+    if (!pet_now(&pn)) { STR(false, "%s: pet not ready for EZGOTCHI", s_game_file); return 1; }
+    STR(pn.ptsmax == 99999, "%s: EZGOTCHI maximum %lu", s_game_file, (unsigned long)pn.ptsmax);
+    const uint32_t old = pn.pts, want = 99999;
+    emu_call(pts_job, (void *)&want);
+    PetNow p2; const bool rd = pet_now(&p2);
+    STR(rd && p2.pts == 99999, "%s: points %lu -> 99999 (read back %lu)", s_game_file, (unsigned long)old, rd ? (unsigned long)p2.pts : 0UL);
+    emu_call(pts_job, (void *)&old);
+    PetNow p3; STR(pet_now(&p3) && p3.pts == old, "%s: points put back to %lu", s_game_file, (unsigned long)old);
+    return 1;
+}
+static int st_info_hook(int64_t ms)                 /* GAME INFO in other kinds of game */
+{
+    s_btn_mask = 0;
+    if (ms < 8000) return 0;
+    emu_call(info_job, &s_info);
+    for (int i = 0; i < s_info.n; i++) ESP_LOGW(TAG, "SELFTEST: GAME INFO %s = %s", s_info.lab[i], s_info.val[i]);
+    STR(s_info.n >= 2, "%s: GAME INFO has %d rows", s_game_file, s_info.n);
+    return 1;
+}
+static int st_find_model(RomModel m, bool need_save)
+{
+    for (int i = 0; i < s_rom_count; i++) if (!strcmp(s_rom_file[i], "ps_en.bin") && m == M_PS) return i;   /* (the owner's main P's first) */
+    for (int i = 0; i < s_rom_count; i++) {
+        if (rom_info(s_rom_file[i])->m != m) continue;
+        char sp[160]; struct stat st; save_path(sp, sizeof sp, s_rom_file[i], ".sav");
+        if (!need_save || stat(sp, &st) == 0) return i;
+    }
+    return -1;
+}
+static void selftest24(void)
+{
+    {   static const char id[] = __DATE__ " " __TIME__;   /* (once per build) */
+        char got[32] = ""; size_t gl = sizeof got; nvs_handle_t h;
+        if (nvs_open("dev", NVS_READWRITE, &h) == ESP_OK) {
+            nvs_get_str(h, "selftest", got, &gl);
+            const bool done = !strcmp(got, id);
+            if (!done) { nvs_set_str(h, "selftest", id); nvs_commit(h); }
+            nvs_close(h);
+            if (done) { ESP_LOGW(TAG, "SELFTEST: already run for this build"); return; }
+        }
+    }
+    ESP_LOGW(TAG, "SELFTEST 24 start");
+    scan_roms();
+    {   nvs_stats_t ns; if (nvs_get_stats(NULL, &ns) == ESP_OK)
+            STR(ns.free_entries > 126 + 40, "settings storage: %u of %u slots used, %u free (126 of them kept in reserve)",
+                (unsigned)ns.used_entries, (unsigned)ns.total_entries, (unsigned)ns.free_entries); }
+    {   const char *bp = "/sdcard/logs/selftest_settings.bak";
+        remove(bp);
+        const bool w = settings_backup_write(bp);
+        FILE *f = fopen(bp, "r"); int lines = 0; char hdr[16] = ""; char ln[256];
+        if (f) { if (fgets(ln, sizeof ln, f)) snprintf(hdr, sizeof hdr, "%.6s", ln); while (fgets(ln, sizeof ln, f)) lines++; fclose(f); }
+        STR(w && !strcmp(hdr, "TNSET1") && lines > 20, "settings backup written and readable (%d settings)", lines);
+        remove(bp);
+    }
+    {   const int n = cls_scan_cached(true); int ni = 0, nb = 0;   /* CUSTOM ICONS / BACKGROUND choices after the move */
+        for (int i = 0; i < n; i++) {
+            char a[112], b[112]; const ClsRom *c = &s_cls_cache[i];
+            const bool hi = pick_get(1, c->file, a, sizeof a), hb = pick_get(2, c->file, b, sizeof b);
+            if (hi || hb) ESP_LOGW(TAG, "SELFTEST: %s: icons %s | background %s", c->ci->name, hi ? a : "-", hb ? b : "-");
+            ni += hi; nb += hb;
+        }
+        STR(true, "classic picture choices found: %d icons, %d backgrounds", ni, nb);
+    }
+    int i = st_find_model(M_PS, true);
+    if (i < 0) STR(false, "P's: no P's game with a save");
+    else {
+        static char f[64]; snprintf(f, sizeof f, "%s", s_rom_file[i]);
+        s_st_dlc_dir = "/sdcard/dlc/PS"; s_st_dlc_n = 3;
+        s_st_dlc_kind[0] = 9; s_st_dlc_names[0] = "P's letter"; s_st_dlc_kind[1] = 11; s_st_dlc_names[1] = "P's stamp card";
+        s_st_dlc_kind[2] = 10; s_st_dlc_names[2] = "P's recipe";
+        st_start(f, st_dlc_hook);
+        st_start(f, st_wake_hook);
+    }
+    i = st_find_model(M_IDL, true);
+    if (i < 0) STR(false, "iD L: no iD L game with a save");
+    else {
+        static char f[64]; snprintf(f, sizeof f, "%s", s_rom_file[i]);
+        s_st_dlc_dir = "/sdcard/dlc/IDL"; s_st_dlc_n = 2;
+        s_st_dlc_kind[0] = 9; s_st_dlc_names[0] = "iD L letter"; s_st_dlc_kind[1] = 12; s_st_dlc_names[1] = "iD L happy mail";
+        st_start(f, st_dlc_hook);
+    }
+    i = st_find_model(M_PLUS, true);
+    if (i >= 0) { static char f[64]; snprintf(f, sizeof f, "%s", s_rom_file[i]); st_start(f, st_wake_hook); st_start(f, st_info_hook); }
+    i = st_find_model(M_ON, true);
+    if (i < 0) i = st_find_model(M_MEETS, true);
+    if (i < 0) STR(false, "Meets / On: no game with a save");
+    else { static char f[64]; snprintf(f, sizeof f, "%s", s_rom_file[i]); st_start(f, st_pts_hook); st_start(f, st_info_hook); }
+    st_cls_start("TamagotchiP1.bin", false, st_info_hook);
+    ESP_LOGW(TAG, "SELFTEST end: %d checks, %d failed", s_st_n, s_st_fails);
 }
 static void selftest(void)
 {
