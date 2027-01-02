@@ -6,8 +6,8 @@ Digimon Color 20th support and the new way of recognising Digimon cartridges are
 
 ## New
 
-- **Digimon Color 20th:** the English 20th edition runs, with both partners, its own Digimon Bank and Digidex, its eight
-  built-in backups and its Single, Tag, Other and Copy connections.
+- **Digimon Color 20th version REVIVAL:** the English 20th edition runs, with both partners, its own Digimon Bank and Digidex, its eight
+  built-in backups and its Single, Tag, Other and Copy connections, with a second TamaNest nearby or online.
 - **Patched and modded Digimon Color and Pendulum Color cartridges** now run as the version they are built on. For
   example, patched Pendulum Colors that would not open before now start.
 - **Bigger Tama-Go and Friends screen:** the screen now fills the width of the game area (inside the same box, at every
@@ -34,7 +34,7 @@ Digimon Color 20th support and the new way of recognising Digimon cartridges are
 
 - **Game lists open much faster**, also the first time after switching on.
 - **Over-long names slide** on the highlighted row instead of being cut (menus, and the file name in GAME INFO).
-- **LCD GAPS** is now on by default for the classic toys (GHOSTING stays off).
+- **LCD GAPS** is now on by default for the classic toys (GHOSTING stays off by default).
 - **Games saved while asleep wake up when loaded:** Meets/On/Some and Digimon Color / Pendulum Color now do this too.
 - **A Digimon save that does not fit its cartridge** (made with another version of it) no longer stops the game: TamaNest
   offers to start fresh and keeps the old save as a .old file.
@@ -46,14 +46,14 @@ Digimon Color 20th support and the new way of recognising Digimon cartridges are
   much less room, and TamaNest tells you once if a setting could not be saved.
 - **The screen sometimes lit up by itself** in colour Tamagotchis (the game's regular battery check). It stays dark now.
 - **GAME SPEED** could keep the screen on, or wake it, at high speeds (P's).
-- **Umino:** the polar bear always left; its tap sensor now works.
+- **Umino:** the polar bear always left; its tap sensor now works as it should.
 - **EZGOTCHI** allows up to 99999 points on Meets/On/Some and M!X.
 - **D-Power and Pocket Pikachu** now count steps while the screen is off.
 - **Lists** no longer lose their last row behind the screen's rounded corner.
 
 ## Known issues
 
-- **Umino** has not been tested in play since its tap fix (its event is random).
+- **Umino** polar bear event has not been tested in play since its tap fix.
 - **RECORD GIF** and **PINK POOP** can still say there is not enough memory in a big game running from memory (for
   example some M!X editions). Pin the game in SETTINGS > ROMS > FAST LOAD.
 

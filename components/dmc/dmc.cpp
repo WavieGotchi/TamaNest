@@ -12,6 +12,7 @@
 #include <type_traits>
 #ifdef ESP_PLATFORM
 #include "esp_heap_caps.h"   // (TamaNest 2026-12-30: dma_io)
+extern "C" void vTaskDelay(const uint32_t ticks);   // (TamaNest 2027-01-02: poop_find; FreeRTOS's headers clash with BIT here)
 #endif
 
 namespace {
@@ -752,6 +753,7 @@ constexpr PoopAt poops[] = {
     {0x0588b694,{0x71ad64,0x73c844}}, {0xd475afad,{0x71ad64,0x73c844}}, {0x004b3989,{0x775bfc,0x799adc}},
     {0x8b67f6fb,{0x76a9bc,0x78e89c}}, {0x271af257,{0x5d3aa0,0x5fe580}}, {0xc7fe23e5,{0x46c47c,0x49035c}},
     {0x279c4af9,{0x45c8c4,0x4807a4}},
+    {DMC_FP_20TH,{0x293acc,0x2b701c}},   // (TamaNest 2027-01-02) the 20th keeps Ver.1's poop pictures (v1.28 and v1.30 EN checked)
 };
 // shape checksums: [set][frame], set 0 = the shared poop, 1 = Monster Hunter's
 constexpr uint32_t SHAPE[2][2]={{0xde502760u,0xf0e423a7u},{0x27ac9f3du,0x8aee9945u}};
@@ -814,6 +816,9 @@ void poop_find(Dmc *d){
         for(uint32_t b=base>>16;b<=(base+n-1)>>16;b++) if(d->rom.blocks[b] || d->rom.backed[b]) empty=false;
         if(empty) continue;
         if(!rom_copy(d,base,buf,n)) break;
+#ifdef ESP_PLATFORM
+        vTaskDelay(1);   // (TamaNest 2027-01-02: the search over a whole cartridge took the menu task for 5 s - task watchdog)
+#endif
         for(uint32_t o=0;o+1152<=n && o<CH && d->poop_n<4;o+=2){
             const uint8_t *p=buf+o;
             for(int s=0;s<2;s++) for(int k=0;k<2;k++) if(probe_ok(p,PROBE[s][k])){
